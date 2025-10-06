@@ -50,9 +50,6 @@ class SignalData:
     def __str__(self):
         return f"{self.get_file_name()} ({self.get_drone_name()}) - {self.get_global_info().get('core:sample_rate', 'N/A')/1e6:.2f} MHz, {self.get_global_info().get('core:datatype', 'N/A')}"
 
-
-
-
 # In case we want to download files from a server
 # def download_signal(url, output_path="server_signals", n=10):
 #     # create output directory if it doesn't exist
@@ -65,36 +62,6 @@ class SignalData:
 #         filename = f"signal_{i}.sigmf-data"
 #         file_url = f""
         
-def down_sample(samples, k):
-    # Remove every k-th sample and return the rest
-    # if k <= 0:
-    #     raise ValueError("k must be greater than 0")
-    # indices = np.arange(len(sample))
-    # print(indices)
-    # mask = (indices) % k != 0
-    # print(mask)
-    # return sample[mask]
-    # new_array = []
-
-    # for i in range(len(sample)):
-    #     if i % k != 0:
-    #         new_array.append(sample[i])
-
-    # return new_array
-
-    idx=0
-    while True:
-        print(idx)
-        if ( idx+1) % k == 0:
-            np.delete(samples,[idx-1,idx+1])
-        else:
-            idx+=1
-        if idx == len(samples):
-            break
-    print(len(samples))
-    return samples
-    
-
 
 def generate_spectrogram(signal, fs=1.0, nperseg=256, noverlap=128):
     pass
@@ -122,27 +89,16 @@ def convert_to_sigmf_data(signal, output_path):
     """Saves the signal to a binary file in .sigmf-data format."""
     signal.tofile(output_path)
 
-
-
-
 if __name__ == "__main__":
 
     
     signal = Path("./Autel Evo II und Potensic Atom 2.4G 2.sigmf-data") 
         
     signal_data = SignalData(str(signal))
-    print("1")
-
     samples = signal_data.read_samples()
-    print("2")
 
-    sampled_file = down_sample(samples, 20)
-    print("3")
 
     print(f"Original signal length: {len(signal)}")
-    print(f"Downsampled signal length: {len(sampled_file)}")
-
-    downsampled_signal = convert_to_sigmf_data(sampled_file, "downsampled_signal.sigmf-data")
 
 
     
