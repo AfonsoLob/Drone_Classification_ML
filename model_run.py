@@ -24,19 +24,14 @@ def parse_arguments():
 
 
 def run_model(model_path,images:list[Image],show=False):
-    print(model_path) 
-    print(images) 
     model= YOLO(model_path)
     class_names = model.names
     img_boxes={}
     for img in images:
-        hash(img_boxes),
-        img_boxes[img_boxes]=None
         results= model.predict(img,conf=.25,verbose=False)
         if results and len(results) > 0:
             result = results[0]
             
-            # Get predictions
             pred_boxes = []
             pred_labels = []
             pred_confidences = []
@@ -53,11 +48,12 @@ def run_model(model_path,images:list[Image],show=False):
                     pred_labels.append(f"{class_names[class_id]} ({confidence:.2f})")
                     pred_confidences.append(confidence)
 
-            
+            img_boxes[img.filename]=results
             print(f"Image {img.filename}:\n ") 
             print(f"Results:\n ")
             for i,(l ,c) in enumerate(zip(pred_confidences,pred_labels)):
                 print(f"Box-{i+1}: Label{l}, Confidence:{c}")
+    return img_boxes,images
 
 def loadImages(image):
     images=[]
