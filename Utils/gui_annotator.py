@@ -17,6 +17,8 @@ from tkinter import filedialog, messagebox
 from PIL import Image, ImageTk
 from sigmf import SigMFFile
 
+import datetime
+
 import matplotlib
 
 matplotlib.use("Agg")
@@ -25,8 +27,8 @@ import matplotlib.pyplot as plt
 # Make sure we can import the annotation scripts
 SCRIPT_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = SCRIPT_DIR.parent
-# Add Utils directory to path for local imports
-sys.path.insert(0, str(SCRIPT_DIR))
+SCRIPTS_ROOT = PROJECT_ROOT / "annotation-scripts-main"
+sys.path.append(str(SCRIPTS_ROOT))
 from burst_detector import main as burst_detector_main  # type: ignore
 from burst_detector_2 import main as burst_detector2_main  # type: ignore
 
@@ -158,6 +160,7 @@ class AnnotatorApp(tk.Tk):
         actions_frame.grid(row=0, column=3, padx=(0, 15), sticky="w")
         
         tk.Button(actions_frame, text="Run Detector", command=self.run_detector, width=12, bg="#4CAF50", fg="white").pack(pady=2)
+        tk.Button(actions_frame, text="Save Params", command=self.save_parameters, width=12, bg="#795548", fg="white").pack(pady=2)
         tk.Button(actions_frame, text="Clear All", command=self.clear_all, width=12, bg="#f44336", fg="white").pack(pady=2)
         tk.Button(actions_frame, text="Save Labels", command=self.save_labels, width=12, bg="#2196F3", fg="white").pack(pady=2)
 
@@ -382,6 +385,91 @@ class AnnotatorApp(tk.Tk):
             self.after(100, self.load_annotations)
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def save_parameters(self) -> None:
+        if self.state.path is None:
+            messagebox.showerror("Error", "Load a SigMF metadata file first.")
+            return
+
+        config_path = PROJECT_ROOT / "sigmf_yolo/workflow_config.json"
+        if not config_path.exists():
+            messagebox.showerror("Error", f"Config file not found: {config_path}")
+            return
+
+        args: Dict[str, Any] = {}
+
+        def parse_float(label: str, value_str: str) -> Optional[float]:
+            text = value_str.strip()
+            if not text:
+                return None
+            try:
+                return float(text)
+            except ValueError:
+                messagebox.showerror("Error", f"{label} must be a number.")
+                raise
+
+        try:
+            threshold_val = parse_float("Threshold", self.threshold_var.get())
+            if threshold_val is not None:
+                args["threshold"] = threshold_val
+
+            min_bw_val = parse_float("Min BW", self.min_bw_var.get())
+            if min_bw_val is not None:
+                args["min_bw"] = min_bw_val
+
+            max_bw_val = parse_float("Max BW", self.max_bw_var.get())
+            if max_bw_val is not None:
+                args["max_bw"] = max_bw_val
+
+            min_len_val = parse_float("Min Len", self.min_len_var.get())
+            if min_len_val is not None:
+                args["min_len"] = min_len_val
+
+            max_len_val = parse_float("Max Len", self.max_len_var.get())
+            if max_len_val is not None:
+                args["max_len"] = max_len_val
+        except ValueError:
+            return
+
+        label_value = self.label_var.get().strip()
+        if label_value:
+            args["label"] = label_value
+
+        detector_key = self.detector_var.get()
+        detector_name = detector_key.strip("()")
+        step = {
+            "detector": f"{detector_name}.py",
+            "args": args,
+        }
+        timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        task_entry = {
+            "name": f"GUI Saved {self.state.path.stem} @ {timestamp}",
+            "paths": [str(self.state.path)],
+            "steps": [step],
+        }
+
+        try:
+            with config_path.open("r", encoding="utf-8") as handle:
+                config = json.load(handle)
+        except json.JSONDecodeError as exc:
+            messagebox.showerror("Error", f"Failed to parse config file:\n{exc}")
+            return
+
+        tasks = config.get("tasks")
+        if tasks is None:
+            tasks = []
+            config["tasks"] = tasks
+        tasks.append(task_entry)
+
+        try:
+            with config_path.open("w", encoding="utf-8") as handle:
+                json.dump(config, handle, indent=2)
+                handle.write("\n")
+        except OSError as exc:
+            messagebox.showerror("Error", f"Failed to write config file:\n{exc}")
+            return
+
+        messagebox.showinfo("Saved", "Parameters stored in workflow_config.json")
 
     # ------------------------------------------------------------------
     # Annotation syncing
