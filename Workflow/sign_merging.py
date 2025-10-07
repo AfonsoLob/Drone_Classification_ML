@@ -1,0 +1,386 @@
+#!/usr/bin/env python3
+"""
+Random Spectrogram Merger
+Creates random combinations of signals with 0.1s segments and proper annotation filtering
+"""
+
+import os
+import random
+import glob
+import time
+import numpy as np
+import json
+from datetime import datetime
+from pathlib import Path
+import sigmf
+from sigmf import SigMFFile
+
+
+def extract_drone_type_from_filename(file_path):
+    """Extract drone type from folder name"""
+    parent_dir = os.path.dirname(file_path)
+    folder_name = os.path.basename(parent_dir)
+    return folder_name
+
+
+def write_cf32_data(path: Path, data: np.ndarray) -> None:
+    """Write complex data in cf32_le format"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    np.asarray(data, dtype=np.complex64).view(np.float32).tofile(path)
+
+
+def crop_random_segment(data: np.ndarray, fs: float, duration_s: float) -> tuple:
+    """
+    Return a random contiguous segment of length duration_s seconds.
+    Returns: (cropped_data, start_sample)
+    If the signal is shorter than requested, return it unchanged with start=0.
+    """
+    try:
+        segment_len = int(duration_s * fs)
+        if segment_len <= 0 or len(data) <= segment_len:
+            return data, 0
+        
+        start = np.random.randint(0, len(data) - segment_len)
+        end = start + segment_len
+        return data[start:end], start
+    except Exception:
+        return data, 0
+
+
+def filter_annotations_for_segment(annotations: list, start_sample: int, segment_length: int) -> list:
+    """
+    Filter annotations to only those that overlap with the segment [start_sample, start_sample+segment_length].
+    Adjust their timestamps to be relative to the segment start.
+    """
+    filtered = []
+    segment_end = start_sample + segment_length
+    
+    for ann in annotations:
+        ann_start = ann.get('core:sample_start', 0)
+        ann_count = ann.get('core:sample_count', 0)
+        ann_end = ann_start + ann_count
+        
+        # Check if annotation overlaps with our segment
+        if ann_end > start_sample and ann_start < segment_end:
+            # Calculate overlap
+            overlap_start = max(ann_start, start_sample)
+            overlap_end = min(ann_end, segment_end)
+            
+            # Create new annotation relative to segment start
+            new_ann = ann.copy()
+            new_ann['core:sample_start'] = max(0, overlap_start - start_sample)
+            new_ann['core:sample_count'] = overlap_end - overlap_start
+            filtered.append(new_ann)
+    
+    return filtered
+
+
+def load_signal_with_crop(meta_path: str, crop_duration: float = 0.1):
+    """
+    Load signal data and crop a random 0.1s segment with corresponding annotations.
+    Returns dict with cropped data, metadata, and filtered annotations.
+    """
+    try:
+        meta_path = Path(meta_path)
+        smf = sigmf.sigmffile.fromfile(str(meta_path), skip_checksum=True)
+        fs = smf.get_global_field(SigMFFile.SAMPLE_RATE_KEY)
+        cf = smf.get_capture_info(0).get(SigMFFile.FREQUENCY_KEY, 0)
+        data = smf.read_samples()
+        
+        # Crop random segment
+        cropped_data, start_sample = crop_random_segment(data, fs, crop_duration)
+        segment_length = len(cropped_data)
+        
+        # Filter and adjust annotations
+        original_annotations = smf._metadata.get('annotations', [])
+        filtered_annotations = filter_annotations_for_segment(
+            original_annotations, start_sample, segment_length
+        )
+        
+        return {
+            'data': cropped_data,
+            'fs': fs,
+            'cf': cf,
+            'annotations': filtered_annotations,
+            'file_path': str(meta_path),
+            'drone_type': extract_drone_type_from_filename(str(meta_path)),
+            'original_start_sample': start_sample,
+            'crop_duration': crop_duration
+        }
+    except Exception as e:
+        print(f"Error loading {meta_path}: {e}")
+        return None
+
+
+def create_mixed_signal(signals):
+    """
+    Mix multiple signals together by resampling to common rate and adding.
+    Returns: (mixed_data, sample_rate, center_freq, ratios)
+    """
+    if not signals:
+        return None, None, None, None
+    
+    # Find maximum sample rate and frequency range
+    max_fs = max(s['fs'] for s in signals)
+    min_cf = min(s['cf'] - s['fs']/2 for s in signals)
+    max_cf = max(s['cf'] + s['fs']/2 for s in signals)
+    fc = (min_cf + max_cf) / 2
+    
+    # Find maximum length after resampling
+    max_length = max(int(len(s['data']) * max_fs / s['fs']) for s in signals)
+    mixed_data = np.zeros(max_length, dtype=np.complex64)
+    ratios = []
+    
+    for signal in signals:
+        data = signal['data']
+        fs = signal['fs']
+        
+        # Resample if necessary
+        if fs != max_fs:
+            ratio = max_fs / fs
+            new_length = int(len(data) * ratio)
+            real = np.interp(np.linspace(0, len(data)-1, new_length), 
+                           np.arange(len(data)), data.real)
+            imag = np.interp(np.linspace(0, len(data)-1, new_length), 
+                           np.arange(len(data)), data.imag)
+            data_resampled = real + 1j * imag
+        else:
+            ratio = 1.0
+            data_resampled = data
+        
+        ratios.append(ratio)
+        
+        # Add to mixed signal
+        end_idx = min(len(data_resampled), max_length)
+        mixed_data[:end_idx] += data_resampled[:end_idx]
+    
+    return mixed_data, max_fs, fc, ratios
+
+
+def save_mixed_metadata(signals, ratios, mixed_data, mixed_fs, mixed_cf, output_path):
+    """Save mixed signal metadata and data in SigMF format."""
+    try:
+        meta_path = Path(output_path)
+        data_path = meta_path.with_suffix('.sigmf-data')
+        
+        # Write data file
+        write_cf32_data(data_path, mixed_data)
+        
+        # Build metadata
+        sigmf_metadata = {
+            "global": {
+                "core:author": "Random Spectrogram Merger",
+                "core:datatype": "cf32_le",
+                "core:extensions": [{
+                    "name": "spar",
+                    "optional": True,
+                    "version": "0.3.0"
+                }],
+                "core:hw": "Mixed Signal Generator",
+                "core:license": "https://creativecommons.org/licenses/by-nc/4.0/",
+                "core:num_channels": 1,
+                "core:sample_rate": mixed_fs,
+                "core:sample_count": len(mixed_data),
+                "core:version": "1.2.5",
+                "spar:algorithms": [{
+                    "datetime": datetime.now().isoformat() + "Z",
+                    "name": "sign_merging.py",
+                    "params": {
+                        "source_files": [s['file_path'] for s in signals],
+                        "drone_types": [s['drone_type'] for s in signals],
+                        "crop_duration": signals[0].get('crop_duration', 0.1)
+                    },
+                    "related_fields": [
+                        "core:sample_start", "core:sample_count",
+                        "core:freq_lower_edge", "core:freq_upper_edge", "core:label"
+                    ],
+                    "version": "2.0"
+                }]
+            },
+            "captures": [{
+                "core:datetime": datetime.now().isoformat() + "Z",
+                "core:frequency": mixed_cf,
+                "core:sample_start": 0
+            }],
+            "annotations": []
+        }
+        
+        # Add annotations from each signal (already filtered and adjusted)
+        for signal, ratio in zip(signals, ratios):
+            for ann in signal.get('annotations', []):
+                # Adjust sample positions for resampling
+                start = int(round(ann['core:sample_start'] * ratio))
+                length = max(1, int(round(ann['core:sample_count'] * ratio)))
+                
+                sigmf_metadata['annotations'].append({
+                    "core:freq_lower_edge": ann.get('core:freq_lower_edge', 
+                                                    signal['cf'] - signal['fs']/2),
+                    "core:freq_upper_edge": ann.get('core:freq_upper_edge', 
+                                                   signal['cf'] + signal['fs']/2),
+                    "core:generator": "sign_merging.py",
+                    "core:label": ann.get('core:label', signal['drone_type']),
+                    "core:sample_count": length,
+                    "core:sample_start": start,
+                })
+        
+        # Write metadata file
+        with open(meta_path, 'w') as f:
+            json.dump(sigmf_metadata, f, indent=4)
+        
+        return True
+    except Exception as e:
+        print(f"Error saving mixed metadata: {e}")
+        return False
+
+
+def get_available_signals(base_data_dir):
+    """Get list of available signal files by drone type"""
+    signals_by_type = {}
+    
+    drone_folders = [
+        "DJI_Inspire_2_RC", "DJI_Inspire_2_VL", 
+        "DJI_Matrice_300_RC", "DJI_Matrice_300_VL",
+        "NineEagles", "Q205", "SJRC_F11_Pro",
+        "Spektrum_DX4e", "TaranisQX7_FrSky", "WLtoys"
+    ]
+    
+    for folder_name in drone_folders:
+        folder_path = os.path.join(base_data_dir, folder_name)
+        if not os.path.exists(folder_path):
+            continue
+        
+        pattern = os.path.join(folder_path, "*.sigmf-meta")
+        files = glob.glob(pattern)[:50]  # Limit to 50 files per type
+        
+        if files:
+            signals_by_type[folder_name] = files
+    
+    return signals_by_type
+
+
+def create_combination(signals_by_type, output_dir, combo_id, num_signals=3):
+    """Create a single combination of signals"""
+    try:
+        # Select random drone types
+        available_types = list(signals_by_type.keys())
+        if len(available_types) < num_signals:
+            num_signals = len(available_types)
+        
+        selected_types = random.sample(available_types, num_signals)
+        
+        # Load and crop signals
+        signals = []
+        for drone_type in selected_types:
+            signal_file = random.choice(signals_by_type[drone_type])
+            signal_data = load_signal_with_crop(signal_file, crop_duration=0.1)
+            
+            if signal_data and len(signal_data['data']) > 0:
+                signals.append(signal_data)
+                print(f"  - Loaded {drone_type}: {len(signal_data['data'])} samples, "
+                      f"{len(signal_data['annotations'])} annotations")
+            else:
+                print(f"  - Warning: Failed to load {drone_type}")
+                return False
+        
+        if len(signals) < num_signals:
+            return False
+        
+        # Mix signals
+        mixed_data, mixed_fs, mixed_cf, ratios = create_mixed_signal(signals)
+        
+        if mixed_data is None:
+            return False
+        
+        # Save result
+        output_path = os.path.join(output_dir, f"mixed_{combo_id}.sigmf-meta")
+        success = save_mixed_metadata(signals, ratios, mixed_data, mixed_fs, mixed_cf, output_path)
+        
+        return success
+        
+    except Exception as e:
+        print(f"Error creating combination: {e}")
+        return False
+
+
+def main():
+    """Main function"""
+    print("=" * 60)
+    print("SIGNAL MERGER - Random 0.1s Segments")
+    print("=" * 60)
+    
+    start_time = time.time()
+    
+    # Configuration
+    base_data_dir = "./data_dev/Drone_RF_Dataset_Basak"
+    output_dir = "random_combinations"
+    num_combinations = int(os.environ.get("RSM_NUM_COMBINATIONS", 200))
+    
+    if not os.path.exists(base_data_dir):
+        print(f"Error: Data directory not found: {base_data_dir}")
+        return
+    
+    os.makedirs(output_dir, exist_ok=True)
+    
+    # Get available signals
+    print("\nScanning for signals...")
+    signals_by_type = get_available_signals(base_data_dir)
+    
+    total_signals = sum(len(files) for files in signals_by_type.values())
+    print(f"Found {total_signals} signals from {len(signals_by_type)} drone types:")
+    for drone_type, files in signals_by_type.items():
+        print(f"  {drone_type}: {len(files)} files")
+    
+    # Create combinations (3-2-1 pattern)
+    print(f"\nCreating {num_combinations} combinations...")
+    print("Pattern: 3×3-signal + 2×2-signal + 1×1-signal (repeating)")
+    
+    successful = 0
+    
+    for i in range(num_combinations):
+        combo_id = i + 1201
+        
+        # Determine number of signals (3-2-1 pattern)
+        pattern_pos = i % 6
+        if pattern_pos < 3:
+            num_signals = 3
+        elif pattern_pos < 5:
+            num_signals = 2
+        else:
+            num_signals = 1
+        
+        print(f"\nCombination {combo_id} ({num_signals} signals):")
+        
+        if create_combination(signals_by_type, output_dir, combo_id, num_signals):
+            successful += 1
+            if successful % 20 == 0:
+                print(f"\n>>> Progress: {successful}/{num_combinations} completed")
+    
+    # Summary
+    total_time = time.time() - start_time
+    
+    print("\n" + "=" * 60)
+    print("SUMMARY")
+    print("=" * 60)
+    print(f"Successfully created: {successful}/{num_combinations} combinations")
+    print(f"Total time: {total_time:.2f}s")
+    print(f"Average time: {total_time/max(successful,1):.2f}s per combination")
+    print(f"Output directory: {output_dir}")
+    
+    # Save metrics
+    metrics_file = os.path.join(output_dir, "merger_metrics.txt")
+    with open(metrics_file, 'w') as f:
+        f.write(f"Signal Merger Metrics\n")
+        f.write(f"{'='*60}\n\n")
+        f.write(f"Total combinations: {successful}/{num_combinations}\n")
+        f.write(f"Total time: {total_time:.2f}s\n")
+        f.write(f"Average time: {total_time/max(successful,1):.2f}s\n")
+        f.write(f"Crop duration: 0.1s per signal\n")
+        f.write(f"\nSignals by type:\n")
+        for dtype, files in signals_by_type.items():
+            f.write(f"  {dtype}: {len(files)} files\n")
+    
+    print(f"Metrics saved to: {metrics_file}")
+
+
+if __name__ == "__main__":
+    main()
