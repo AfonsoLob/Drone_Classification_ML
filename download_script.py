@@ -50,21 +50,6 @@ class SignalData:
     def __str__(self):
         return f"{self.get_file_name()} ({self.get_drone_name()}) - {self.get_global_info().get('core:sample_rate', 'N/A')/1e6:.2f} MHz, {self.get_global_info().get('core:datatype', 'N/A')}"
 
-
-
-
-# In case we want to download files from a server
-# def download_signal(url, output_path="server_signals", n=10):
-#     # create output directory if it doesn't exist
-#     os.makedirs(output_path, exist_ok=True)
-
-#     # downloads "n" files from the given URL, the URL has all files listed
-#     # need to check if those files are already downloaded
-
-#     for i in range(n):
-#         filename = f"signal_{i}.sigmf-data"
-#         file_url = f""
-        
 def down_sample(samples, k):
     """
     Downsample by keeping every k-th sample (simple decimation).
@@ -89,12 +74,6 @@ def down_sample(samples, k):
     
 
 
-def generate_spectrogram(signal, fs=1.0, nperseg=256, noverlap=128):
-    pass
-
-# def read_signal(file_path):
-#     """Reads a signal from a binary file and returns it as a numpy array of complex64."""
-#     return np.fromfile(file_path, dtype=np.complex64)
 
 
 def _parse_datatype(datatype_str):

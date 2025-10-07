@@ -1,4 +1,7 @@
-# Byte-compiled / optimized / DLL files
+#kafka volumes 
+data/*
+signal_data/*
+# Byte-compiled / optimized / DLL file
 __pycache__/
 *.py[codz]
 *$py.class
