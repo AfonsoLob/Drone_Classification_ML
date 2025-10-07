@@ -47,29 +47,48 @@ def crop_random_segment(data: np.ndarray, fs: float, duration_s: float) -> tuple
         return data, 0
 
 
-def filter_annotations_for_segment(annotations: list, start_sample: int, segment_length: int) -> list:
+def filter_annotations_for_segment(
+    annotations: list,
+    start_sample: int,
+    segment_length: int,
+    fs: float,
+) -> list:
     """
     Filter annotations to only those that overlap with the segment [start_sample, start_sample+segment_length].
     Adjust their timestamps to be relative to the segment start.
     """
     filtered = []
     segment_end = start_sample + segment_length
+    if fs <= 0:
+        return filtered
+    
+    segment_start_time = start_sample / fs
+    segment_end_time = segment_end / fs
     
     for ann in annotations:
-        ann_start = ann.get('core:sample_start', 0)
-        ann_count = ann.get('core:sample_count', 0)
+        ann_start = float(ann.get('core:sample_start', 0))
+        ann_count = float(ann.get('core:sample_count', 0))
         ann_end = ann_start + ann_count
+        
+        ann_start_time = ann_start / fs
+        ann_end_time = ann_end / fs
         
         # Check if annotation overlaps with our segment
         if ann_end > start_sample and ann_start < segment_end:
             # Calculate overlap
-            overlap_start = max(ann_start, start_sample)
-            overlap_end = min(ann_end, segment_end)
+            overlap_start_time = max(ann_start_time, segment_start_time)
+            overlap_end_time = min(ann_end_time, segment_end_time)
+            
+            if overlap_end_time <= overlap_start_time:
+                continue
             
             # Create new annotation relative to segment start
             new_ann = ann.copy()
-            new_ann['core:sample_start'] = max(0, overlap_start - start_sample)
-            new_ann['core:sample_count'] = overlap_end - overlap_start
+            relative_start_time = max(0.0, overlap_start_time - segment_start_time)
+            relative_duration = overlap_end_time - overlap_start_time
+            
+            new_ann['core:sample_start'] = int(round(relative_start_time * fs))
+            new_ann['core:sample_count'] = max(1, int(round(relative_duration * fs)))
             filtered.append(new_ann)
     
     return filtered
@@ -94,7 +113,7 @@ def load_signal_with_crop(meta_path: str, crop_duration: float = 0.1):
         # Filter and adjust annotations
         original_annotations = smf._metadata.get('annotations', [])
         filtered_annotations = filter_annotations_for_segment(
-            original_annotations, start_sample, segment_length
+            original_annotations, start_sample, segment_length, fs
         )
         
         return {
@@ -209,8 +228,21 @@ def save_mixed_metadata(signals, ratios, mixed_data, mixed_fs, mixed_cf, output_
         for signal, ratio in zip(signals, ratios):
             for ann in signal.get('annotations', []):
                 # Adjust sample positions for resampling
-                start = int(round(ann['core:sample_start'] * ratio))
-                length = max(1, int(round(ann['core:sample_count'] * ratio)))
+                ann_start_samples = ann.get('core:sample_start', 0)
+                ann_count_samples = ann.get('core:sample_count', 0)
+                
+                start_time = ann_start_samples / signal['fs']
+                duration_time = ann_count_samples / signal['fs']
+                
+                start = int(round(start_time * mixed_fs))
+                length = max(1, int(round(duration_time * mixed_fs)))
+                
+                if start >= len(mixed_data):
+                    continue
+                if start + length > len(mixed_data):
+                    length = len(mixed_data) - start
+                    if length <= 0:
+                        continue
                 
                 sigmf_metadata['annotations'].append({
                     "core:freq_lower_edge": ann.get('core:freq_lower_edge', 
