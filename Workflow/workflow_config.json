@@ -1,0 +1,363 @@
+{
+  "tasks": [
+    {
+      "name": "Matrice 300 RC",
+      "paths": ["data_dev/Drone_RF_Dataset_Basak/DJI_Matrice_300_RC"],
+      "steps": [
+        {
+          "detector": "Utils/burst_detector.py",
+          "args": {
+            "threshold": 25,
+            "label": "OcuSync RC",
+            "min_bw": 2100000,
+            "max_bw": 3000000,
+            "min_len": 0.0001,
+            "max_len": 0.4
+          }
+        }
+      ]
+    },
+    {
+      "name": "Matrice 300 VL",
+      "paths": ["data_dev/Drone_RF_Dataset_Basak/DJI_Matrice_300_VL"],
+      "steps": [
+        {
+          "detector": "Utils/burst_detector_2.py",
+          "args": {
+            "threshold": 8,
+            "label": "OcuSync VL",
+            "min_bw": 15000000,
+            "max_bw": 22000000,
+            "min_len": 0.0005,
+            "max_len": 0.04
+          }
+        }
+      ]
+    },
+    {
+      "name": "Inspire 2 RC",
+      "paths": ["data_dev/Drone_RF_Dataset_Basak/DJI_Inspire_2_RC"],
+      "steps": [
+        {
+          "detector": "Utils/burst_detector_2.py",
+          "args": {
+            "threshold": 12,
+            "label": "Light RC",
+            "min_bw": 400000,
+            "max_bw": 3000000,
+            "min_len": 0.0001,
+            "max_len": 0.4
+          }
+        }
+      ]
+    },
+    {
+      "name": "Inspire 2 VL",
+      "paths": ["data_dev/Drone_RF_Dataset_Basak/DJI_Inspire_2_VL"],
+      "steps": [
+        {
+          "detector": "Utils/burst_detector_2.py",
+          "args": {
+            "threshold": 8,
+            "label": "Light VL",
+            "min_bw": 8000000,
+            "max_bw": 12000000,
+            "min_len": 0.0001,
+            "max_len": 0.04
+          }
+        }
+      ]
+    },
+    {
+      "name": "Spektrum DX4e",
+      "paths": ["data_dev/Drone_RF_Dataset_Basak/Spektrum_DX4e"],
+      "steps": [
+        {
+          "detector": "Utils/burst_detector_2.py",
+          "args": {
+            "threshold": 8,
+            "label": "Spekt DSMX",
+            "min_bw": 1000000,
+            "max_bw": 2500000,
+            "min_len": 0.0005,
+            "max_len": 0.03
+          }
+        }
+      ]
+    },
+    {
+      "name": "Taranis QX7",
+      "paths": ["data_dev/Drone_RF_Dataset_Basak/TaranisQX7_FrSky"],
+      "steps": [
+        {
+          "detector": "Utils/burst_detector.py",
+          "args": {
+            "threshold": 20,
+            "label": "FHSS/FSK2",
+            "min_bw": 50000,
+            "max_bw": 3600000,
+            "min_len": 0.005,
+            "max_len": 0.4
+          }
+        }
+      ]
+    },
+    {
+      "name": "WLtoys",
+      "paths": ["data_dev/Drone_RF_Dataset_Basak/WLtoys"],
+      "steps": [
+        {
+          "detector": "Utils/burst_detector.py",
+          "args": {
+            "threshold": 14,
+            "label": "FHSS/???",
+            "min_bw": 600000,
+            "max_bw": 5500000,
+            "min_len": 0.00005,
+            "max_len": 0.4
+          }
+        }
+      ]
+    },
+    {
+      "name": "SJRC F11 Pro",
+      "paths": ["data_dev/Drone_RF_Dataset_Basak/SJRC_F11_Pro"],
+      "steps": [
+        {
+          "detector": "Utils/burst_detector.py",
+          "args": {
+            "threshold": 25,
+            "label": "SJRC RC",
+            "min_bw": 600000,
+            "max_bw": 9000000,
+            "min_len": 0.00005,
+            "max_len": 0.4
+          }
+        }
+      ]
+    },
+    {
+      "name": "NineEagles",
+      "paths": ["data_dev/Drone_RF_Dataset_Basak/NineEagles"],
+      "steps": [
+        {
+          "detector": "Utils/burst_detector_2.py",
+          "args": {
+            "threshold": 6,
+            "label": "Spekt DSMX ?",
+            "min_bw": 800000,
+            "max_bw": 1700000,
+            "min_len": 0.00005,
+            "max_len": 0.4
+          }
+        }
+      ]
+    },
+    {
+      "name": "Q205",
+      "paths": ["data_dev/Drone_RF_Dataset_Basak/Q205"],
+      "steps": [
+        {
+          "detector": "Utils/burst_detector.py",
+          "args": {
+            "threshold": 20,
+            "label": "FHSS/???",
+            "min_bw": 1000000,
+            "max_bw": 2500000,
+            "min_len": 0.0001,
+            "max_len": 0.06
+          }
+        }
+      ]
+    },
+    {
+      "name": "Mavic 2 Pro",
+      "globs": ["data_dev/drone_test_data/Mavic*.sigmf-meta"],
+      "steps": [
+        {
+          "detector": "Utils/burst_detector_2.py",
+          "args": {
+            "threshold": 3,
+            "label": "SkyLink RC",
+            "min_bw": 15000000,
+            "max_bw": 23000000,
+            "min_len": 0.003,
+            "max_len": 0.04
+          }
+        }
+      ]
+    },
+    {
+      "name": "Autel Evo Potensic",
+      "globs": ["data_dev/drone_test_data/*Potensic*.sigmf-meta"],
+      "steps": [
+        {
+          "detector": "Utils/burst_detector_2.py",
+          "args": {
+            "threshold": 8,
+            "label": "SkyLink RC",
+            "min_bw": 15000000,
+            "max_bw": 23000000,
+            "min_len": 0.0003,
+            "max_len": 0.03
+          }
+        }
+      ]
+    },
+    {
+      "name": "Autel Evo Max",
+      "globs": ["data_dev/drone_test_data/*Max*.sigmf-meta"],
+      "steps": [
+        {
+          "detector": "Utils/burst_detector_2.py",
+          "args": {
+            "threshold": 4,
+            "label": "SkyLink RC",
+            "min_bw": 15000000,
+            "max_bw": 23000000,
+            "min_len": 0.0003,
+            "max_len": 0.03
+          }
+        }
+      ]
+    },
+    {
+      "name": "Mavic 2 Enterprise VL",
+      "paths": ["data_dev/Drone_RF_Dataset_Basak/3", "data_dev/Drone_RF_Dataset_Basak/4"],
+      "steps": [
+        {
+          "detector": "Utils/burst_detector_2.py",
+          "args": {
+            "threshold": 3,
+            "label": "OcuSync VL",
+            "min_bw": 15000000,
+            "max_bw": 23000000,
+            "min_len": 0.0005,
+            "max_len": 0.01
+          }
+        }
+      ]
+    },
+    {
+      "name": "Mavic 2 Enterprise RC",
+      "paths": ["data_dev/Drone_RF_Dataset_Basak/3", "data_dev/Drone_RF_Dataset_Basak/4"],
+      "steps": [
+        {
+          "detector": "Utils/burst_detector_2.py",
+          "args": {
+            "threshold": 0.1,
+            "label": "OcuSync RC",
+            "min_bw": 600000,
+            "max_bw": 3000000,
+            "min_len": 0.0002,
+            "max_len": 0.01,
+            "preserve": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "Falcon 8+",
+      "paths": ["data_dev/Drone_RF_Dataset_Basak/5"],
+      "steps": [
+        {
+          "detector": "Utils/burst_detector.py",
+          "args": {
+            "threshold": 18,
+            "label": "FHSS/???",
+            "min_bw": 1800000,
+            "max_bw": 6000000,
+            "min_len": 0.0008,
+            "max_len": 0.03
+          }
+        }
+      ]
+    },
+    {
+      "name": "BVQ418 VL",
+      "paths": ["data_dev/Drone_RF_Dataset_Basak/7"],
+      "steps": [
+        {
+          "detector": "Utils/burst_detector_2.py",
+          "args": {
+            "threshold": 4,
+            "label": "BVQ418 VL",
+            "min_bw": 15000000,
+            "max_bw": 20000000,
+            "min_len": 0.0008,
+            "max_len": 0.01
+          }
+        }
+      ]
+    },
+    {
+      "name": "BVQ418 RC",
+      "paths": ["data_dev/Drone_RF_Dataset_Basak/7"],
+      "steps": [
+        {
+          "detector": "Utils/burst_detector_2.py",
+          "args": {
+            "threshold": 2,
+            "label": "BVQ418 RC",
+            "min_bw": 2000000,
+            "max_bw": 13000000,
+            "min_len": 0.0003,
+            "max_len": 0.01,
+            "preserve": true
+          } 
+        }
+      ]
+    },
+    {
+      "name": "Parrot Anafi",
+      "paths": ["data_dev/Drone_RF_Dataset_Basak/11", "data_dev/Drone_RF_Dataset_Basak/12"],
+      "steps": [
+        {
+          "detector": "Utils/burst_detector_2.py",
+          "args": {
+            "threshold": 2,
+            "label": "WiFi",
+            "min_bw": 12000000,
+            "max_bw": 19000000,
+            "min_len": 0.00003,
+            "max_len": 0.01
+          }
+        }
+      ]
+    },
+    { 
+      "name": "DJI Matrice 350 RC",
+      "paths": ["data_dev/Drone_RF_Dataset_Basak/16"],
+      "steps": [
+        {
+          "detector": "Utils/burst_detector_2.py",
+          "args": {
+            "threshold": 2,
+            "label": "OcuSync RC",
+            "min_bw": 1200000,
+            "max_bw": 4000000,
+            "min_len": 0.0003,
+            "max_len": 0.03
+          }
+        }
+      ]
+    },
+    { 
+      "name": "Dynamic Parrot Anafi",
+      "paths": ["data_dev/Drone_RF_Dataset_Basak/19"],
+      "steps": [
+        {
+          "detector": "Utils/burst_detector_2.py",
+          "args": {
+            "threshold": 4,
+            "label": "WiFi",
+            "min_bw": 12000000,
+            "max_bw": 20000000,
+            "min_len": 0.00003,
+            "max_len": 0.03
+          }
+        }
+      ]
+    }
+  ]
+}
