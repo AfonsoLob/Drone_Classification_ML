@@ -1,5 +1,24 @@
+# Core scientific computing
 numpy
-ultralytics
 scipy
+
+# Signal processing and RF
+sigmf
+
+# Image processing
+opencv-python
 Pillow
 
+# Plotting and visualization
+matplotlib
+
+# Machine learning
+torch
+torchvision
+ultralytics
+
+# GUI (for gui_annotator.py)
+PyQt5
+
+# YAML support (for train_yolo.py)
+PyYAML
