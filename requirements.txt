@@ -4,3 +4,5 @@ scipy
 Pillow
 kafka-python
 sigmf
+websockets
+python-dotenv

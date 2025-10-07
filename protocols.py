@@ -1,5 +1,5 @@
 import json
-import pickle
+import base64
 from typing import Any, Dict, Optional
 from dataclasses import dataclass, asdict
 from abc import ABC, abstractmethod
@@ -10,6 +10,7 @@ class SerializationFormat(Enum):
     """Supported serialization formats"""
     JSON = "json"
     PICKLE = "pickle"
+    AVRO = "avro"
 
 
 class KafkaSerializer(ABC):
@@ -32,10 +33,32 @@ class JSONSerializer(KafkaSerializer):
     def __init__(self, encoding: str = 'utf-8'):
         self.encoding = encoding
     
+    def prepare_for_json(self, obj: Any) -> Any:
+        """Recursively prepare object for JSON serialization (now public)"""
+        if isinstance(obj, bytes):
+            # Encode bytes as base64 string
+            return base64.b64encode(obj).decode('ascii')
+        elif isinstance(obj, dict):
+            return {k: self.prepare_for_json(v) for k, v in obj.items()}
+        elif isinstance(obj, (list, tuple)):
+            return [self.prepare_for_json(item) for item in obj]
+        else:
+            return obj
+    
+    def restore_from_json(self, obj: Any) -> Any:
+        """Recursively restore object from JSON deserialization"""
+        if isinstance(obj, dict):
+            return {k: self.restore_from_json(v) for k, v in obj.items()}
+        elif isinstance(obj, list):
+            return [self.restore_from_json(item) for item in obj]
+        else:
+            return obj
+    
     def serialize(self, data: Any) -> bytes:
         """Serialize data to JSON bytes"""
         try:
-            json_str = json.dumps(data, default=str)
+            prepared_data = self.prepare_for_json(data)
+            json_str = json.dumps(prepared_data, default=str)
             return json_str.encode(self.encoding)
         except (TypeError, ValueError) as e:
             raise SerializationError(f"Failed to serialize to JSON: {e}")
@@ -44,27 +67,10 @@ class JSONSerializer(KafkaSerializer):
         """Deserialize JSON bytes to data"""
         try:
             json_str = data.decode(self.encoding)
-            return json.loads(json_str)
+            parsed_data = json.loads(json_str)
+            return self.restore_from_json(parsed_data)
         except (UnicodeDecodeError, json.JSONDecodeError) as e:
             raise DeserializationError(f"Failed to deserialize from JSON: {e}")
-
-
-class PickleSerializer(KafkaSerializer):
-    """Pickle-based serializer for Kafka messages"""
-    
-    def serialize(self, data: Any) -> bytes:
-        """Serialize data to pickle bytes"""
-        try:
-            return pickle.dumps(data)
-        except (pickle.PicklingError, TypeError) as e:
-            raise SerializationError(f"Failed to serialize with pickle: {e}")
-    
-    def deserialize(self, data: bytes) -> Any:
-        """Deserialize pickle bytes to data"""
-        try:
-            return pickle.loads(data)
-        except (pickle.UnpicklingError, EOFError) as e:
-            raise DeserializationError(f"Failed to deserialize from pickle: {e}")
 
 
 @dataclass
@@ -91,13 +97,20 @@ class KafkaMessageSerializer:
         """Get the appropriate serializer based on format"""
         serializers = {
             SerializationFormat.JSON: JSONSerializer(),
-            SerializationFormat.PICKLE: PickleSerializer(),
         }
         
         if format not in serializers:
             raise ValueError(f"Unsupported serialization format: {format}")
         
         return serializers[format]
+    
+    def encode_bytes(self, data: bytes) -> str:
+        """Encode bytes to base64 string for transport"""
+        return base64.b64encode(data).decode('ascii')
+    
+    def decode_bytes(self, encoded: str) -> bytes:
+        """Decode base64 string back to bytes"""
+        return base64.b64decode(encoded)
     
     def serialize_key(self, key: Any) -> Optional[bytes]:
         """Serialize message key to bytes"""
@@ -129,7 +142,8 @@ class KafkaMessageSerializer:
             return None
         return self.serializer.deserialize(value_bytes)
     
-    def deserialize_message(self, key_bytes: Optional[bytes], value_bytes: Optional[bytes]) -> KafkaMessage:
+    def deserialize_message(self, key_bytes: Optional[bytes], 
+                          value_bytes: Optional[bytes]) -> KafkaMessage:
         """Deserialize complete Kafka message from bytes"""
         key = self.deserialize_key(key_bytes)
         value = self.deserialize_value(value_bytes)
@@ -144,33 +158,3 @@ class SerializationError(Exception):
 class DeserializationError(Exception):
     """Exception raised when deserialization fails"""
     pass
-
-
-# Usage example
-if __name__ == "__main__":
-    # Create serializer with JSON format
-    serializer = KafkaMessageSerializer(SerializationFormat.JSON)
-    
-    # Create a message
-    message = KafkaMessage(
-        key="user_123",
-        value={
-            "event": "user_login",
-            "user_id": 123,
-            "timestamp": 1234567890,
-            "metadata": {"ip": "192.168.1.1"}
-        }
-    )
-    
-    # Serialize
-    key_bytes, value_bytes = serializer.serialize_message(message)
-    print(f"Serialized key: {key_bytes}")
-    print(f"Serialized value: {value_bytes}")
-    
-    # Deserialize
-    deserialized_message = serializer.deserialize_message(key_bytes, value_bytes)
-    print(f"Deserialized message: {deserialized_message}")
-    
-    # Using pickle format
-    pickle_serializer = KafkaMessageSerializer(SerializationFormat.PICKLE)
-    key_bytes_pickle, value_bytes_pickle = pickle_serializer.serialize_message(message)

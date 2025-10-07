@@ -1,4 +1,5 @@
 import matplotlib.pyplot as plt 
+from PIL import Image
 import io
 from download_script import SignalData
 
