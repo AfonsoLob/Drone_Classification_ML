@@ -45,9 +45,10 @@ def spectogram(samples,nperseg,fs=FS,cf=CF,noverlap=0,show=False):
     if show:
         plt.show(block=True)
     fig.savefig(buf, format="png", dpi=150, bbox_inches='tight', pad_inches=0)
+    image=Image.open(buf)
     plt.close(fig)
     buf.seek(0)
-    return buf
+    return buf, image.size
 
 def read_signals_from_folder(folder,max_files=None):
         if not folder.exists() or not folder.is_dir():

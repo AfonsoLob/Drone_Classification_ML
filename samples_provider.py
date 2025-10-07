@@ -3,6 +3,7 @@ from kafka import KafkaProducer
 import time
 from pathlib import Path
 import argparse
+from protocols import KafkaMessage,KafkaMessageSerializer,SerializationFormat
 from utils import read_signals_from_folder,spectogram,FS,CF
 
 TOPIC="SPECTOGRAMS_IMAGES"
@@ -38,6 +39,9 @@ if __name__ == "__main__":
     #get the signal_data object list from the folder
     images_buffs=[]
     signalDataList=read_signals_from_folder(folder_path,max_files=args.n)
+    serializer = KafkaMessageSerializer(SerializationFormat.JSON)
+    
+    # Create a message
     time_step=0.1
     for sig in signalDataList:
         #get the cf
@@ -55,11 +59,20 @@ if __name__ == "__main__":
             for offset in range(time_steps_signals):
                 segment=sig.handle.read_samples(offset*sample_count_per_step,sample_count_per_step)
                 print(f"Segment:{segment}, length :{len(segment)}")
-                buff=spectogram(segment,fs=fs,nperseg=1024,cf=cf)
+                img_buff,img_size=spectogram(segment,fs=fs,nperseg=1024,cf=cf)
                 #send the bytes information of the images
                 try:
+                    #serialize the message
+                    message = KafkaMessage(
+                        key="",
+                        value={
+                            "image":img_buff,
+                            "size": img_size
+                        }
+                    )
+                    kb,vb= serializer.serialize_message(message)
                     # send image buffer to the broker
-                    kafka.send(TOPIC,buff.getvalue())
+                    kafka.send(TOPIC,vb)
                     kafka.flush() 
                 except Exception as e:
                     raise e

@@ -15,7 +15,7 @@ def parse_arguments():
     parser.add_argument("image", help="Image or a folder with a list of images") 
     parser.add_argument(
         "--show",
-        help="show the images with labels"
+        help="show the images with labels",
         default=False
     )
     parser.set_defaults()
@@ -23,7 +23,7 @@ def parse_arguments():
     return parser.parse_args()
 
 
-def run_model(model_path,images:list[Image],show=False):
+def run_model(model_path,images,show=False):
     model= YOLO(model_path)
     class_names = model.names
     img_boxes={}
