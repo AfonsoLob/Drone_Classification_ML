@@ -94,6 +94,7 @@ class AnnotatorApp(tk.Tk):
         self.title("SigMF Annotator")
         self.state = AppState()
         self.class_choices = self._load_class_choices()
+        self.start_time_var = tk.StringVar(value=f"{start:.6f}")
         self._build_ui()
         self.update_navigation_buttons()
         self.STARTING_SECOND = start
@@ -159,9 +160,17 @@ class AnnotatorApp(tk.Tk):
         self.max_len_var = tk.StringVar(value="")
         tk.Entry(params_frame, textvariable=self.max_len_var, width=6).grid(row=2, column=1, padx=(0, 8))
 
+        # Section 3b: Time window controls
+        time_frame = tk.LabelFrame(control_panel, text="Time Window", font=("Arial", 9, "bold"), padx=5, pady=3)
+        time_frame.grid(row=0, column=3, padx=(0, 15), sticky="w")
+        tk.Label(time_frame, text="Start (s):").grid(row=0, column=0, sticky="w", padx=(0, 2))
+        self.start_entry = tk.Entry(time_frame, textvariable=self.start_time_var, width=8)
+        self.start_entry.grid(row=0, column=1, padx=(0, 8))
+        tk.Button(time_frame, text="Apply", command=self.apply_start_time, width=6).grid(row=0, column=2, padx=(0, 2))
+
         # Section 4: Actions
         actions_frame = tk.LabelFrame(control_panel, text="Actions", font=("Arial", 9, "bold"), padx=5, pady=3)
-        actions_frame.grid(row=0, column=3, padx=(0, 15), sticky="w")
+        actions_frame.grid(row=0, column=4, padx=(0, 15), sticky="w")
         
         tk.Button(actions_frame, text="Run Detector", command=self.run_detector, width=12, bg="#4CAF50", fg="white").pack(pady=2)
         tk.Button(actions_frame, text="Save Params", command=self.save_parameters, width=12, bg="#795548", fg="white").pack(pady=2)
@@ -170,7 +179,7 @@ class AnnotatorApp(tk.Tk):
 
         # Section 5: Annotation controls
         annot_frame = tk.LabelFrame(control_panel, text="Annotation", font=("Arial", 9, "bold"), padx=5, pady=3)
-        annot_frame.grid(row=0, column=4, padx=(0, 15), sticky="w")
+        annot_frame.grid(row=0, column=5, padx=(0, 15), sticky="w")
         
         tk.Label(annot_frame, text="Class:").pack(anchor="w")
         self.label_var = tk.StringVar(value="")
@@ -222,6 +231,23 @@ class AnnotatorApp(tk.Tk):
             return
         self._load_file_at_index(index)
 
+    def apply_start_time(self) -> None:
+        value = self.start_time_var.get().strip()
+        if not value:
+            return
+        try:
+            start_val = float(value)
+            if start_val < 0:
+                raise ValueError
+        except ValueError:
+            messagebox.showerror("Invalid Input", "Start time must be a non-negative number.")
+            self.start_time_var.set(f"{self.STARTING_SECOND:.6f}")
+            return
+
+        self.STARTING_SECOND = start_val
+        if self.state.path is not None:
+            self._load_from_path(self.state.path)
+
     def load_previous_file(self) -> None:
         if self.state.file_index <= 0:
             return
@@ -268,6 +294,8 @@ class AnnotatorApp(tk.Tk):
         # Update file name display
         file_name = path.name
         self.file_label.config(text=file_name, fg="black")
+        self.start_time_var.set(f"{self.STARTING_SECOND:.6f}")
+
         meta = sigmf.sigmffile.fromfile(str(path), skip_checksum=True)
         fs = meta.get_global_field(SigMFFile.SAMPLE_RATE_KEY)
         cf = meta.get_capture_info(0).get(SigMFFile.FREQUENCY_KEY, 0)
