@@ -38,7 +38,7 @@ if __name__ == "__main__":
     kafka= KafkaProducer(bootstrap_servers=[address])
     #get the signal_data object list from the folder
     images_buffs=[]
-    signalDataList=read_signals_from_folder(folder_path,max_files=args.n)
+    signalDataList=read_signals_from_folder(folder_path,max_files=int(args.n))
     serializer = KafkaMessageSerializer(SerializationFormat.JSON)
     # Create a message
     time_step=0.1
@@ -68,10 +68,12 @@ if __name__ == "__main__":
                 # Get bytes from BytesIO buffer
                 img_bytes = img_buff.getvalue() if hasattr(img_buff, 'getvalue') else img_buff
                 #serialize the message
+                file_name=sig.get_file_name()
                 message=KafkaMessage(
                     key="",
                     value={
-                    "id":hash(str(sig.get_file_name())),
+                    "file_name":f"{file_name}",
+                    "id":hash(str(file_name)),
                     "img": serializer.encode_bytes(img_bytes),
                     "img_size":img_size,
                     "metadata":metadata,

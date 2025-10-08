@@ -42,11 +42,12 @@ def consume_topic(message, serializer):
         img_size = kafka_msg.get("img_size")  # (width, height)
         metadata = kafka_msg.get("metadata")
         img_id= kafka_msg.get("id")
+        file_name= kafka_msg.get("file_name")
         # Decode the base64 image bytes
         img_bytes = serializer.decode_bytes(img_base64)
         # Create PIL Image from bytes
         img = Image.open(io.BytesIO(img_bytes))
-        return img, metadata,img_size,img_id
+        return img, metadata,img_size,img_id,file_name
         
     except Exception as e:
         print(f"Error processing message: {e}")
@@ -79,11 +80,12 @@ if __name__ == "__main__":
     
     try:
         for message in consumer:
-            img,metadata,size,id=consume_topic(message=message,serializer=serializer)
+            img,metadata,size,id,file_name=consume_topic(message=message,serializer=serializer)
             results=run_model(model_path=model_path,images=[img])[0] # since it returns a list of predicted results
             # serializes the results 
             # send results to predictions topic of kafka 
             results.img_id=id
+            results.image_name=file_name
             message=KafkaMessage(
                 key=hash(str(model_path.__str__)),
                 value=results.to_dict()

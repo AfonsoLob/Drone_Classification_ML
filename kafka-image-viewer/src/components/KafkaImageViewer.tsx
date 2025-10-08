@@ -212,9 +212,10 @@ const KafkaImageViewer: React.FC = () => {
     }));
   };
 
-  const ImageCard: React.FC<ImageCardProps> = ({ imageData }) => {
+  const ImageCard: React.FC<ImageCardProps> = React.memo(({ imageData }) => {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const [isLoaded, setIsLoaded] = useState(false);
+    const hasAnimated = useRef(false);
 
     useEffect(() => {
       if (!canvasRef.current) return;
@@ -232,6 +233,41 @@ const KafkaImageViewer: React.FC = () => {
         // Draw image
         ctx.drawImage(img, 0, 0);
 
+        // Only animate once
+        if (hasAnimated.current) {
+          // Draw boxes immediately without animation
+          imageData.bounding_boxes.forEach((box) => {
+            const colors: { [key: string]: string } = {
+              'drone': '#ef4444',
+              'bird': '#3b82f6',
+              'airplane': '#10b981',
+              'helicopter': '#f59e0b',
+              'Light RC': '#a855f7'
+            };
+            
+            const color = colors[box.class_name] || '#8b5cf6';
+            
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 3;
+            ctx.strokeRect(box.x1, box.y1, box.x2 - box.x1, box.y2 - box.y1);
+
+            const label = `${box.class_name} ${(box.confidence * 100).toFixed(0)}%`;
+            ctx.font = 'bold 14px sans-serif';
+            const textMetrics = ctx.measureText(label);
+            const textHeight = 20;
+            
+            ctx.fillStyle = color;
+            ctx.fillRect(box.x1, box.y1 - textHeight, textMetrics.width + 10, textHeight);
+
+            ctx.fillStyle = '#ffffff';
+            ctx.fillText(label, box.x1 + 5, box.y1 - 5);
+          });
+          setIsLoaded(true);
+          return;
+        }
+
+        hasAnimated.current = true;
+
         // Animate bounding boxes drawing
         const animateBoundingBoxes = (timestamp: number) => {
           const startTime = timestamp;
@@ -242,7 +278,6 @@ const KafkaImageViewer: React.FC = () => {
             const progress = Math.min(elapsed / duration, 1);
             
             // Easing function (ease-out)
-            const easeProgress = 1 - Math.pow(1 - progress, 3);
             
             // Redraw image
             ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -331,7 +366,6 @@ const KafkaImageViewer: React.FC = () => {
 
     return (
       <motion.div
-        layout
         initial={{ opacity: 0, scale: 0.9, y: 20 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.9, y: -20 }}
@@ -405,7 +439,7 @@ const KafkaImageViewer: React.FC = () => {
         </div>
       </motion.div>
     );
-  };
+  });
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-gray-50 to-gray-100">
@@ -516,11 +550,9 @@ const KafkaImageViewer: React.FC = () => {
           </div>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <AnimatePresence>
-              {images.map((imageData) => (
-                <ImageCard key={imageData.id} imageData={imageData} />
-              ))}
-            </AnimatePresence>
+            {images.map((imageData) => (
+              <ImageCard key={`${imageData.id}-${imageData.timestamp}`} imageData={imageData} />
+            ))}
           </div>
         )}
       </div>
