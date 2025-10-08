@@ -1,4 +1,28 @@
-# Byte-compiled / optimized / DLL files
+#kafka volumes 
+data/*
+signal_data/*
+
+# Node.js dependencies
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Model files and training data
+models/
+streaming_data/
+*.pt
+*.pth
+*.ckpt
+*.h5
+*.pkl
+*.joblib
+
+# Data directories
+datasets/
+logs/
+checkpoints/
+# Byte-compiled / optimized / DLL file
 __pycache__/
 *.py[codz]
 *$py.class
