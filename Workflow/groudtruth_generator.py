@@ -190,69 +190,163 @@ def annotation_to_box(
     fs: float,
     cf: float,
 ) -> Optional[Tuple[int, float, float, float, float, Tuple[int, int, int, int], Dict[str, float]]]:
+    """
+    Convert SigMF annotation to YOLO bounding box format.
+    
+    CONVERSION EXPLAINED:
+    ====================
+    
+    1. TIME DOMAIN (Samples → Pixels → Normalized):
+       - SigMF stores: sample_start, sample_count (in samples)
+       - Segment has: seg_start, seg_len (in samples)
+       - Spectrogram has: num_cols (pixels in time dimension)
+       
+       Step 1a: Find overlap between annotation and current segment
+         overlap_start = max(annotation_start, segment_start)
+         overlap_end = min(annotation_end, segment_end)
+       
+       Step 1b: Convert sample indices to pixel columns
+         col_start = (overlap_start - seg_start) / seg_len * num_cols
+         col_end = (overlap_end - seg_start) / seg_len * num_cols
+         
+       Step 1c: Normalize to YOLO format [0, 1]
+         x_center = (col_start + col_end) / 2 / num_cols
+         width = (col_end - col_start) / num_cols
+    
+    2. FREQUENCY DOMAIN (Hz → Pixels → Normalized):
+       - SigMF stores: freq_lower_edge, freq_upper_edge (in Hz)
+       - Signal has: center_freq (cf), sample_rate (fs)
+       - Spectrogram has: num_rows (pixels in frequency dimension)
+       
+       Step 2a: Define frequency bounds of spectrogram
+         freq_top = cf + fs/2     (highest frequency, top of image)
+         freq_bottom = cf - fs/2  (lowest frequency, bottom of image)
+       
+       Step 2b: Convert frequency (Hz) to pixel rows
+         Note: Image origin (0,0) is top-left, so high freq → low row number
+         row_top = (freq_top - freq_upper) / fs * num_rows
+         row_bottom = (freq_top - freq_lower) / fs * num_rows
+       
+       Step 2c: Normalize to YOLO format [0, 1]
+         y_center = (row_top + row_bottom) / 2 / num_rows
+         height = (row_bottom - row_top) / num_rows
+    
+    3. YOLO OUTPUT FORMAT:
+       class_id x_center y_center width height
+       where all coordinates are normalized to [0, 1]
+       
+    Example:
+    --------
+    Input: Annotation at samples 5000-6000, frequency 2.4-2.45 GHz
+           Segment: 0-10000 samples, cf=2.42 GHz, fs=100 MHz
+           Spectrogram: 512 rows x 1024 cols
+    
+    Time conversion:
+      col_start = (5000 - 0) / 10000 * 1024 = 512 pixels
+      col_end = (6000 - 0) / 10000 * 1024 = 614.4 pixels
+      x_center = (512 + 614.4) / 2 / 1024 = 0.5498
+      width = (614.4 - 512) / 1024 = 0.1000
+    
+    Frequency conversion:
+      freq_top = 2.42e9 + 50e6 = 2.47 GHz
+      row_top = (2.47e9 - 2.45e9) / 100e6 * 512 = 102.4 pixels
+      row_bottom = (2.47e9 - 2.4e9) / 100e6 * 512 = 358.4 pixels
+      y_center = (102.4 + 358.4) / 2 / 512 = 0.4500
+      height = (358.4 - 102.4) / 512 = 0.5000
+    
+    Final YOLO line: "0 0.5498 0.4500 0.1000 0.5000"
+    """
+    
+    # Validate class label
     label = annotation.get(SigMFFile.LABEL_KEY, "")
     if label not in class_map:
         return None
     if SigMFFile.FLO_KEY not in annotation or SigMFFile.FHI_KEY not in annotation:
         return None
 
+    # === TIME DOMAIN CONVERSION (Samples → Normalized YOLO x-coordinates) ===
+    
+    # Get annotation time bounds in samples
     ann_start = annotation.get(SigMFFile.START_INDEX_KEY, 0)
     ann_len = annotation.get(SigMFFile.LENGTH_INDEX_KEY)
     if ann_len is None:
         return None
     ann_end = ann_start + ann_len
 
+    # Find overlap between annotation and current segment
     seg_end = seg_start + seg_len
-    ov_start = max(seg_start, ann_start)
-    ov_end = min(seg_end, ann_end)
+    ov_start = max(seg_start, ann_start)  # Latest start
+    ov_end = min(seg_end, ann_end)        # Earliest end
     if ov_end <= ov_start:
-        return None
+        return None  # No overlap
 
+    # Convert sample indices to pixel columns (time axis)
+    # Maps [0, seg_len] samples → [0, num_cols] pixels
     col_start = (ov_start - seg_start) / seg_len * num_cols
     col_end = (ov_end - seg_start) / seg_len * num_cols
 
-    freq_top = cf + fs / 2
-    freq_bottom = cf - fs / 2
+    # === FREQUENCY DOMAIN CONVERSION (Hz → Normalized YOLO y-coordinates) ===
+    
+    # Define frequency bounds of spectrogram (in Hz)
+    freq_top = cf + fs / 2      # Nyquist upper limit
+    freq_bottom = cf - fs / 2   # Nyquist lower limit
 
-    flo = float(annotation[SigMFFile.FLO_KEY])
-    fhi = float(annotation[SigMFFile.FHI_KEY])
+    # Get annotation frequency bounds in Hz
+    flo = float(annotation[SigMFFile.FLO_KEY])  # Lower frequency edge
+    fhi = float(annotation[SigMFFile.FHI_KEY])  # Upper frequency edge
     if fhi <= flo:
         return None
+    
+    # Clip to spectrogram frequency range
     flo = clip_scalar(flo, freq_bottom, freq_top)
     fhi = clip_scalar(fhi, freq_bottom, freq_top)
     if fhi <= flo:
         return None
 
-    row_top = (freq_top - fhi) / fs * num_rows
-    row_bottom = (freq_top - flo) / fs * num_rows
+    # Convert frequency (Hz) to pixel rows (frequency axis)
+    # Note: Image origin is top-left, so high frequency → low row number
+    # Maps [freq_bottom, freq_top] Hz → [num_rows, 0] pixels (inverted)
+    row_top = (freq_top - fhi) / fs * num_rows     # High freq (small row number)
+    row_bottom = (freq_top - flo) / fs * num_rows  # Low freq (large row number)
 
+    # Clip to image bounds
     col_start = clip_scalar(col_start, 0.0, float(num_cols))
     col_end = clip_scalar(col_end, 0.0, float(num_cols))
     row_top = clip_scalar(row_top, 0.0, float(num_rows))
     row_bottom = clip_scalar(row_bottom, 0.0, float(num_rows))
 
+    # Validate box has non-zero area
     if col_end <= col_start or row_bottom <= row_top:
         return None
 
-    x_center = ((col_start + col_end) / 2) / num_cols
-    y_center = ((row_top + row_bottom) / 2) / num_rows
-    width = (col_end - col_start) / num_cols
-    height = (row_bottom - row_top) / num_rows
+    # === NORMALIZE TO YOLO FORMAT [0, 1] ===
+    
+    # YOLO uses center point + width/height, all normalized to [0, 1]
+    x_center = ((col_start + col_end) / 2) / num_cols  # Center X in [0, 1]
+    y_center = ((row_top + row_bottom) / 2) / num_rows # Center Y in [0, 1]
+    width = (col_end - col_start) / num_cols           # Width in [0, 1]
+    height = (row_bottom - row_top) / num_rows         # Height in [0, 1]
 
+    # Get class ID from mapping
     class_id = class_map[label]
+    
+    # Store pixel coordinates for visualization
     box_pixels = (
         int(np.floor(col_start)),
         int(np.floor(row_top)),
         int(np.ceil(col_end)),
         int(np.ceil(row_bottom)),
     )
+    
+    # Store rectangle info for overlay plotting
     rect_info = {
-        "start_time": (ov_start - seg_start) / fs,
-        "duration": (ov_end - ov_start) / fs,
-        "flo": flo,
-        "fhi": fhi,
-        "label": label,
+        "start_time": (ov_start - seg_start) / fs,  # Start time in seconds
+        "duration": (ov_end - ov_start) / fs,       # Duration in seconds
+        "flo": flo,                                  # Lower frequency in Hz
+        "fhi": fhi,                                  # Upper frequency in Hz
+        "label": label,                              # Class label string
     }
+    
     return class_id, x_center, y_center, width, height, box_pixels, rect_info
 
 
@@ -310,6 +404,8 @@ def process_file(
     total_image_plot_time = 0.0
     total_overlay_plot_time = 0.0
     num_spectrograms = 0
+    num_annotations_processed = 0
+    num_annotations_converted = 0
 
     for idx, (start, length) in enumerate(segments):
         # Read samples
@@ -329,17 +425,32 @@ def process_file(
         num_rows, num_cols = spec.shape
 
         # Process annotations to YOLO format
+        # TIMING: This measures the full conversion from SigMF to YOLO format
         annotation_start = time.time()
         entries: List[str] = []
         rectangles_plot: List[Dict[str, Any]] = []
+        
         for annotation in annotations:
+            num_annotations_processed += 1
+            
+            # Convert single annotation: SigMF → YOLO bounding box
+            # This includes:
+            #   1. Sample index → pixel column conversion (time domain)
+            #   2. Frequency (Hz) → pixel row conversion (frequency domain)
+            #   3. Pixel coordinates → normalized [0,1] YOLO format
             res = annotation_to_box(annotation, class_map, start, length, num_rows, num_cols, fs, cf)
+            
             if res is None:
-                continue
+                continue  # Annotation outside current segment or invalid
+            
+            num_annotations_converted += 1
             class_id, x_center, y_center, width, height, pixels, rect_info = res
+            
+            # Create YOLO format line: "class_id x_center y_center width height"
             entries.append(f"{class_id} {x_center:.6f} {y_center:.6f} {width:.6f} {height:.6f}")
             rect_info["class_id"] = class_id
             rectangles_plot.append(rect_info)
+        
         annotation_time = time.time() - annotation_start
         total_annotation_time += annotation_time
 
@@ -382,12 +493,16 @@ def process_file(
         "avg_spectrogram_time": total_spectrogram_time / max(num_spectrograms, 1),
         "total_annotation_time": total_annotation_time,
         "avg_annotation_time": total_annotation_time / max(num_spectrograms, 1),
+        "avg_annotation_conversion_time": total_annotation_time / max(num_annotations_converted, 1),
         "total_image_plot_time": total_image_plot_time,
         "avg_image_plot_time": total_image_plot_time / max(num_spectrograms, 1),
         "total_overlay_plot_time": total_overlay_plot_time,
         "avg_overlay_plot_time": total_overlay_plot_time / max(num_spectrograms, 1),
         "num_spectrograms": num_spectrograms,
         "num_annotations": len(annotations),
+        "num_annotations_processed": num_annotations_processed,
+        "num_annotations_converted": num_annotations_converted,
+        "annotation_conversion_rate": num_annotations_converted / max(num_annotations_processed, 1),
         "total_samples": total_samples,
         "total_duration_s": total_duration_s,
         "meta_file_size_mb": meta_file_size / (1024*1024),
@@ -558,11 +673,13 @@ def main():
             print(f"  - File size: {metrics['total_file_size_mb']:.2f} MB (meta: {metrics['meta_file_size_mb']:.3f} MB, data: {metrics['data_file_size_mb']:.2f} MB)")
             print(f"  - Duration: {metrics['total_duration_s']:.2f}s ({metrics['total_samples']:,} samples)")
             print(f"  - Processing rate: {metrics['processing_rate_mb_s']:.2f} MB/s")
-            print(f"  - Spectrograms: {metrics['num_spectrograms']} in {metrics['total_spectrogram_time']:.2f}s (avg: {metrics['avg_spectrogram_time']:.2f}s each)")
-            print(f"  - Annotations: {metrics['num_annotations']} processed in {metrics['total_annotation_time']:.2f}s")
-            print(f"  - Image plotting: {metrics['total_image_plot_time']:.2f}s (avg: {metrics['avg_image_plot_time']:.2f}s each)")
+            print(f"  - Spectrograms: {metrics['num_spectrograms']} in {metrics['total_spectrogram_time']:.2f}s (avg: {metrics['avg_spectrogram_time']:.4f}s each)")
+            print(f"  - Annotations: {metrics['num_annotations_converted']}/{metrics['num_annotations_processed']} converted "
+                  f"({metrics['annotation_conversion_rate']*100:.1f}%) in {metrics['total_annotation_time']:.4f}s "
+                  f"(avg: {metrics['avg_annotation_conversion_time']:.6f}s per conversion)")
+            print(f"  - Image plotting: {metrics['total_image_plot_time']:.2f}s (avg: {metrics['avg_image_plot_time']:.4f}s each)")
             if not args.no_overlay:
-                print(f"  - Overlay plotting: {metrics['total_overlay_plot_time']:.2f}s (avg: {metrics['avg_overlay_plot_time']:.2f}s each)")
+                print(f"  - Overlay plotting: {metrics['total_overlay_plot_time']:.2f}s (avg: {metrics['avg_overlay_plot_time']:.4f}s each)")
 
     total_time = time.time() - total_start_time
     
@@ -570,6 +687,8 @@ def main():
     total_files = len(all_metrics)
     total_spectrograms = sum(m['num_spectrograms'] for m in all_metrics)
     total_annotations = sum(m['num_annotations'] for m in all_metrics)
+    total_annotations_processed = sum(m['num_annotations_processed'] for m in all_metrics)
+    total_annotations_converted = sum(m['num_annotations_converted'] for m in all_metrics)
     total_file_size_mb = sum(m['total_file_size_mb'] for m in all_metrics)
     total_samples_processed = sum(m['total_samples'] for m in all_metrics)
     total_duration_processed_s = sum(m['total_duration_s'] for m in all_metrics)
@@ -577,9 +696,11 @@ def main():
     avg_file_time = sum(m['total_file_time'] for m in all_metrics) / max(total_files, 1)
     avg_spectrogram_time = sum(m['total_spectrogram_time'] for m in all_metrics) / max(total_spectrograms, 1)
     avg_annotation_time = sum(m['total_annotation_time'] for m in all_metrics) / max(total_spectrograms, 1)
+    avg_annotation_conversion_time = sum(m['total_annotation_time'] for m in all_metrics) / max(total_annotations_converted, 1)
     avg_image_plot_time = sum(m['total_image_plot_time'] for m in all_metrics) / max(total_spectrograms, 1)
     avg_overlay_plot_time = sum(m['total_overlay_plot_time'] for m in all_metrics) / max(total_spectrograms, 1)
     overall_processing_rate_mb_s = total_file_size_mb / total_time if total_time > 0 else 0
+    overall_conversion_rate = total_annotations_converted / max(total_annotations_processed, 1)
     
     # Save metrics to file
     metrics_file = out_root / "metrics.txt"
@@ -592,7 +713,10 @@ def main():
         f.write(f"Total processing time: {total_time:.2f} seconds ({total_time/60:.2f} minutes)\n")
         f.write(f"Total files processed: {total_files}\n")
         f.write(f"Total spectrograms generated: {total_spectrograms}\n")
-        f.write(f"Total annotations processed: {total_annotations}\n")
+        f.write(f"Total annotations in files: {total_annotations}\n")
+        f.write(f"Total annotations processed: {total_annotations_processed}\n")
+        f.write(f"Total annotations converted to YOLO: {total_annotations_converted}\n")
+        f.write(f"Annotation conversion rate: {overall_conversion_rate*100:.1f}%\n")
         f.write(f"Overlay generation: {'Disabled (--no-overlay)' if args.no_overlay else 'Enabled'}\n\n")
         
         f.write("=== DATA VOLUME ===\n")
@@ -609,11 +733,14 @@ def main():
         
         f.write("=== TIME AVERAGES ===\n")
         f.write(f"Average time per file: {avg_file_time:.2f} seconds\n")
-        f.write(f"Average time per spectrogram: {avg_spectrogram_time:.2f} seconds\n")
-        f.write(f"Average annotation conversion time: {avg_annotation_time:.2f} seconds\n")
-        f.write(f"Average image plot time: {avg_image_plot_time:.2f} seconds\n")
+        f.write(f"Average time per spectrogram: {avg_spectrogram_time:.4f} seconds\n")
+        f.write(f"Average annotation batch time (per segment): {avg_annotation_time:.4f} seconds\n")
+        f.write(f"Average annotation conversion time (per annotation): {avg_annotation_conversion_time:.6f} seconds\n")
+        f.write(f"  → This is the time to convert one SigMF annotation to YOLO format\n")
+        f.write(f"  → Includes: sample→pixel, Hz→pixel, and normalization calculations\n")
+        f.write(f"Average image plot time: {avg_image_plot_time:.4f} seconds\n")
         if not args.no_overlay:
-            f.write(f"Average overlay plot time: {avg_overlay_plot_time:.2f} seconds\n")
+            f.write(f"Average overlay plot time: {avg_overlay_plot_time:.4f} seconds\n")
         f.write("\n")
         
         f.write("=== TIME BREAKDOWN (Total) ===\n")
@@ -643,12 +770,17 @@ def main():
             f.write(f"  Total processing time: {metrics['total_file_time']:.2f}s\n")
             f.write(f"  Load time: {metrics['load_time']:.2f}s\n")
             f.write(f"  Spectrograms generated: {metrics['num_spectrograms']}\n")
-            f.write(f"    - Computation time: {metrics['total_spectrogram_time']:.2f}s (avg: {metrics['avg_spectrogram_time']:.2f}s each)\n")
-            f.write(f"  Annotations processed: {metrics['num_annotations']}\n")
-            f.write(f"    - Conversion time: {metrics['total_annotation_time']:.2f}s (avg: {metrics['avg_annotation_time']:.2f}s each)\n")
-            f.write(f"  Image plotting: {metrics['total_image_plot_time']:.2f}s (avg: {metrics['avg_image_plot_time']:.2f}s each)\n")
+            f.write(f"    - Computation time: {metrics['total_spectrogram_time']:.2f}s (avg: {metrics['avg_spectrogram_time']:.4f}s each)\n")
+            f.write(f"  Annotations:\n")
+            f.write(f"    - Total in file: {metrics['num_annotations']}\n")
+            f.write(f"    - Processed: {metrics['num_annotations_processed']}\n")
+            f.write(f"    - Converted to YOLO: {metrics['num_annotations_converted']}\n")
+            f.write(f"    - Conversion rate: {metrics['annotation_conversion_rate']*100:.1f}%\n")
+            f.write(f"    - Total conversion time: {metrics['total_annotation_time']:.4f}s\n")
+            f.write(f"    - Time per annotation: {metrics['avg_annotation_conversion_time']:.6f}s\n")
+            f.write(f"  Image plotting: {metrics['total_image_plot_time']:.2f}s (avg: {metrics['avg_image_plot_time']:.4f}s each)\n")
             if not args.no_overlay:
-                f.write(f"  Overlay plotting: {metrics['total_overlay_plot_time']:.2f}s (avg: {metrics['avg_overlay_plot_time']:.2f}s each)\n")
+                f.write(f"  Overlay plotting: {metrics['total_overlay_plot_time']:.2f}s (avg: {metrics['avg_overlay_plot_time']:.4f}s each)\n")
     
     # Print comprehensive summary
     print(f"\n{'='*70}")
@@ -659,7 +791,9 @@ def main():
     print(f"Total time: {total_time:.2f}s ({total_time/60:.2f} minutes)")
     print(f"Files processed: {total_files}")
     print(f"Spectrograms generated: {total_spectrograms}")
-    print(f"Annotations processed: {total_annotations}")
+    print(f"Annotations in files: {total_annotations}")
+    print(f"Annotations processed: {total_annotations_processed}")
+    print(f"Annotations converted to YOLO: {total_annotations_converted} ({overall_conversion_rate*100:.1f}%)")
     print(f"Overlay generation: {'Disabled (--no-overlay)' if args.no_overlay else 'Enabled'}")
     
     print(f"\n=== DATA VOLUME ===")
@@ -683,7 +817,8 @@ def main():
     
     print(f"Loading: {total_load:.2f}s ({total_load/total_time*100:.1f}%)")
     print(f"Spectrograms: {total_spec:.2f}s ({total_spec/total_time*100:.1f}%)")
-    print(f"Annotations: {total_ann:.2f}s ({total_ann/total_time*100:.1f}%)")
+    print(f"Annotations (SigMF→YOLO conversion): {total_ann:.4f}s ({total_ann/total_time*100:.1f}%)")
+    print(f"  → {total_annotations_converted:,} annotations in {total_ann:.4f}s = {avg_annotation_conversion_time:.6f}s per annotation")
     print(f"Image plots: {total_img_plot:.2f}s ({total_img_plot/total_time*100:.1f}%)")
     if not args.no_overlay:
         print(f"Overlay plots: {total_ovr_plot:.2f}s ({total_ovr_plot/total_time*100:.1f}%)")
