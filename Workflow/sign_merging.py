@@ -74,25 +74,6 @@ def estimate_sample_count(meta_path: Path) -> int:
         return 0
 
 
-def crop_first_segment(data: np.ndarray, fs: float, duration_s: float) -> tuple:
-    """
-    Return the first contiguous segment of length duration_s seconds.
-    Returns: (cropped_data, start_sample)
-    If the signal is shorter than requested, return it unchanged with start=0.
-    """
-    try:
-        segment_len = int(duration_s * fs)
-        if segment_len <= 0 or len(data) <= segment_len:
-            return data, 0
-        
-        # Always take the first segment
-        start = 0
-        end = segment_len
-        return data[start:end], start
-    except Exception:
-        return data, 0
-
-
 def filter_annotations_for_segment(
     annotations: list,
     start_sample: int,
@@ -142,7 +123,7 @@ def filter_annotations_for_segment(
 
 def load_signal_with_crop(meta_path: str, crop_duration: float = 0.1):
     """
-    Load signal data and crop the first 0.1s segment with corresponding annotations.
+    Load only the first crop_duration seconds of signal data with matching annotations.
     Returns dict with cropped data, metadata, and filtered annotations.
     """
     try:
@@ -150,11 +131,32 @@ def load_signal_with_crop(meta_path: str, crop_duration: float = 0.1):
         smf = sigmf.sigmffile.fromfile(str(meta_path), skip_checksum=True)
         fs = smf.get_global_field(SigMFFile.SAMPLE_RATE_KEY)
         cf = smf.get_capture_info(0).get(SigMFFile.FREQUENCY_KEY, 0)
-        data = smf.read_samples()
-        
-        # Crop first segment
-        cropped_data, start_sample = crop_first_segment(data, fs, crop_duration)
-        segment_length = len(cropped_data)
+
+        # Determine how many samples we need for the requested duration
+        target_samples = None
+        if fs and crop_duration and crop_duration > 0:
+            target_samples = int(round(crop_duration * fs))
+            if target_samples < 0:
+                target_samples = None
+
+        data = None
+        start_sample = 0
+
+        if target_samples and target_samples > 0:
+            try:
+                data = smf.read_samples(start_index=start_sample, count=target_samples)
+            except TypeError:
+                # Older sigmf libraries may not support count/start_index
+                data = smf.read_samples()
+                data = data[start_sample:start_sample + target_samples]
+        else:
+            data = smf.read_samples()
+
+        if data is None or len(data) == 0:
+            print(f"  - Warning: No samples read from {meta_path}")
+            return None
+
+        segment_length = len(data)
         
         # Filter and adjust annotations
         original_annotations = smf._metadata.get('annotations', [])
@@ -163,7 +165,7 @@ def load_signal_with_crop(meta_path: str, crop_duration: float = 0.1):
         )
         
         return {
-            'data': cropped_data,
+            'data': data,
             'fs': fs,
             'cf': cf,
             'annotations': filtered_annotations,
@@ -318,60 +320,41 @@ def save_mixed_metadata(signals, ratios, mixed_data, mixed_fs, mixed_cf, output_
         return False
 
 
-def get_available_signals(base_data_dir, parent_folders=None):
-    """Collect available .sigmf-meta files grouped by parent folder and sample rate."""
+def get_available_signals(parent_dirs):
+    """
+    Collect available .sigmf-meta files for each parent directory and compute sample totals.
+    Returns two dictionaries:
+        signals_by_parent: {parent_path: [list of .sigmf-meta Paths]}
+        sample_totals: {parent_path: estimated total samples}
+    """
     signals_by_parent = {}
-    signals_by_rate_group = {}
+    sample_totals = {}
 
-    if not os.path.isdir(base_data_dir):
-        return signals_by_parent, signals_by_rate_group
+    for parent in parent_dirs:
+        parent_path = Path(parent).expanduser()
+        if not parent_path.is_dir():
+            print(f"Warning: parent directory not found: {parent_path}")
+            continue
 
-    if parent_folders:
-        parents = [folder for folder in parent_folders
-                   if os.path.isdir(os.path.join(base_data_dir, folder))]
-    else:
-        parents = [entry.name for entry in os.scandir(base_data_dir) if entry.is_dir()]
+        files = sorted(parent_path.rglob("*.sigmf-meta"))
+        if not files:
+            print(f"Warning: no .sigmf-meta files found under {parent_path}")
+            continue
 
-    # Define rate groups based on sample rate compatibility
-    # Group 1: Numeric folders (122.88 MHz - can cross-merge)
-    rate_group_1 = {"3", "4", "5", "7", "11", "12", "16", "19"}
-    # Group 2: drone_test_data (200 MHz - solo only)
-    rate_group_2 = {"drone_test_data"}
-    # Group 3: Named folders (can cross-merge with each other)
-    rate_group_3 = {"DJI_Inspire_2_RC", "DJI_Inspire_2_VL", "DJI_Matrice_300_RC", "DJI_Matrice_300_VL", 
-                    "NineEagles", "Q205", "SJRC_F11_Pro", "Spektrum_DX4e", "TaranisQX7_FrSky", "WLtoys"}
+        key = str(parent_path)
+        signals_by_parent[key] = files
+        sample_totals[key] = sum(estimate_sample_count(meta_path) for meta_path in files)
 
-    for parent in parents:
-        root = os.path.join(base_data_dir, parent)
-        pattern = os.path.join(root, "**", "*.sigmf-meta")
-        files = glob.glob(pattern, recursive=True)
-        if files:
-            signals_by_parent[parent] = files
-            
-            # Group by rate compatibility
-            if parent in rate_group_1:
-                if "rate_group_1" not in signals_by_rate_group:
-                    signals_by_rate_group["rate_group_1"] = []
-                signals_by_rate_group["rate_group_1"].extend(files)
-            elif parent in rate_group_2:
-                # drone_test_data gets its own group (solo only)
-                signals_by_rate_group["rate_group_2"] = files
-            elif parent in rate_group_3:
-                # All named folders go into the same group (can cross-merge)
-                if "rate_group_3" not in signals_by_rate_group:
-                    signals_by_rate_group["rate_group_3"] = []
-                signals_by_rate_group["rate_group_3"].extend(files)
-
-    return signals_by_parent, signals_by_rate_group
+    return signals_by_parent, sample_totals
 
 
-def create_combination(signals_by_parent, rate_groups, output_dir, combo_id, num_signals=3):
-    """Create a single combination of signals from different folders within a rate group."""
+def create_combination(signals_by_parent, parent_weights, output_dir, combo_id, num_signals=3):
+    """Create a single combination of signals choosing parent folders by weighted sampling."""
     start_time = time.time()
     metrics = {
         'combo_id': combo_id,
         'num_signals': num_signals,
-        'rate_group': None,
+        'source_parent': None,
         'source_folders': [],
         'input_file_sizes': [],
         'output_file_size': 0,
@@ -385,60 +368,46 @@ def create_combination(signals_by_parent, rate_groups, output_dir, combo_id, num
     }
     
     try:
-        if not rate_groups or num_signals <= 0:
+        if not signals_by_parent or not parent_weights or num_signals <= 0:
+            return False, metrics
+        
+        available_parents = [
+            (parent, weight)
+            for parent, weight in parent_weights.items()
+            if weight > 0 and parent in signals_by_parent and signals_by_parent[parent]
+        ]
+        if not available_parents:
             return False, metrics
 
-        # Choose a rate group
-        rate_group = random.choice(rate_groups)
-        metrics['rate_group'] = rate_group
-        
-        # Get all folders in this rate group
-        if rate_group == "rate_group_1":
-            group_folders = {"3", "4", "5", "7", "11", "12", "16", "19"}
-        elif rate_group == "rate_group_2":
-            # drone_test_data is solo only (1 signal max)
-            group_folders = {"drone_test_data"}
-            num_signals = 1  # Force solo for drone_test_data
-        elif rate_group == "rate_group_3":
-            group_folders = {"DJI_Inspire_2_RC", "DJI_Inspire_2_VL", "DJI_Matrice_300_RC", "DJI_Matrice_300_VL", 
-                            "NineEagles", "Q205", "SJRC_F11_Pro", "Spektrum_DX4e", "TaranisQX7_FrSky", "WLtoys"}
-        else:
+        parents, weights = zip(*available_parents)
+        selected_parent = random.choices(parents, weights=weights, k=1)[0]
+        metrics['source_parent'] = selected_parent
+
+        available_files = signals_by_parent[selected_parent]
+        if not available_files:
             return False, metrics
-        
-        # Filter to only folders that have signals
-        available_folders = [folder for folder in group_folders if folder in signals_by_parent and signals_by_parent[folder]]
-        
-        if len(available_folders) < num_signals:
-            print(f"  - Warning: Not enough different folders in {rate_group} for {num_signals} signals")
-            return False, metrics
-        
-        # Select different folders (one signal per folder)
-        selected_folders = random.sample(available_folders, num_signals)
-        metrics['source_folders'] = selected_folders
-        
+
+        sample_count = min(num_signals, len(available_files))
+        selected_files = random.sample(available_files, sample_count)
+        metrics['source_folders'] = [str(Path(path).parent) for path in selected_files]
+
         # Load signals and track timing
         load_start = time.time()
         signals = []
-        for folder in selected_folders:
-            # Pick one random file from this folder
-            files = signals_by_parent[folder]
-            meta_file = random.choice(files)
-            
-            # Track input file size
+        for meta_file in selected_files:
             meta_path = Path(meta_file)
             data_path = meta_path.with_suffix('.sigmf-data')
             if data_path.exists():
-                file_size = data_path.stat().st_size
-                metrics['input_file_sizes'].append(file_size)
-            
-            signal_data = load_signal_with_crop(meta_file, crop_duration=0.1)
+                metrics['input_file_sizes'].append(data_path.stat().st_size)
+
+            signal_data = load_signal_with_crop(str(meta_file), crop_duration=0.1)
             if signal_data and len(signal_data['data']) > 0:
-                signal_data['rate_group'] = rate_group
-                signal_data['source_folder'] = folder
+                signal_data['source_parent'] = selected_parent
+                signal_data['source_folder'] = str(meta_path.parent)
                 signals.append(signal_data)
                 metrics['total_samples'] += len(signal_data['data'])
                 metrics['total_annotations'] += len(signal_data['annotations'])
-                print(f"  - Loaded {folder}: {len(signal_data['data'])} samples, "
+                print(f"  - Loaded {meta_path}: {len(signal_data['data'])} samples, "
                       f"{len(signal_data['annotations'])} annotations")
             else:
                 print(f"  - Warning: Failed to load {meta_file}")
@@ -456,13 +425,13 @@ def create_combination(signals_by_parent, rate_groups, output_dir, combo_id, num
 
         # Save mixed signal and track timing
         save_start = time.time()
-        output_path = os.path.join(output_dir, f"mixed_{combo_id}.sigmf-meta")
+        output_path = Path(output_dir) / f"mixed_{combo_id}.sigmf-meta"
         success = save_mixed_metadata(signals, ratios, mixed_data, mixed_fs, mixed_cf, output_path)
         metrics['save_time'] = time.time() - save_start
         
         # Track output file size
         if success:
-            data_path = Path(output_path).with_suffix('.sigmf-data')
+            data_path = output_path.with_suffix('.sigmf-data')
             if data_path.exists():
                 metrics['output_file_size'] = data_path.stat().st_size
         
@@ -486,62 +455,53 @@ def main():
     start_time = time.time()
     
     # Configuration
-    base_data_dir = "./data_dev/Drone_RF_Dataset_Basak"
-    output_dir = "random_combinations"
-    num_combinations = 1000
+    source_parent_dirs = [
+        Path("./data_dev/Day1"),
+        Path("./data_dev/Drone_RF_Dataset_Basak"),
+    ]
+    output_dir = Path("/media/afonso/extraSpace/random_combinations")
+    num_combinations = 500
 
-    if not os.path.exists(base_data_dir):
-        print(f"Error: Data directory not found: {base_data_dir}")
-        return
-
-    os.makedirs(output_dir, exist_ok=True)
+    output_dir.mkdir(parents=True, exist_ok=True)
 
     # Get available signals
     print("\nScanning for signals...")
-    print(f"Base directory: {base_data_dir}")
+    print("Parent directories:")
+    for parent in source_parent_dirs:
+        print(f"  - {parent}")
 
-    signals_by_parent, signals_by_rate_group = get_available_signals(base_data_dir)
-    if not signals_by_rate_group:
+    signals_by_parent, parent_sample_totals = get_available_signals(source_parent_dirs)
+    if not signals_by_parent:
         print("No signals found; exiting.")
         return
 
-    rate_groups = list(signals_by_rate_group.keys())
-    rate_group_file_counts = {group: len(files) for group, files in signals_by_rate_group.items()}
-    rate_group_sample_totals = {
-        group: sum(estimate_sample_count(Path(meta)) for meta in files)
-        for group, files in signals_by_rate_group.items()
-    }
+    parent_file_counts = {parent: len(files) for parent, files in signals_by_parent.items()}
+    total_files = sum(parent_file_counts.values())
+    total_samples = sum(parent_sample_totals.values())
 
-    total_files = sum(rate_group_file_counts.values())
-    total_samples = sum(rate_group_sample_totals.values())
-
-    print(f"Found {total_files} files ({total_samples} samples) across {len(signals_by_rate_group)} rate groups:")
-    for group in rate_groups:
-        print(f"  {group}: {rate_group_file_counts[group]} files, {rate_group_sample_totals[group]} samples")
+    print(f"Found {total_files} files ({total_samples} samples) across {len(signals_by_parent)} parent folders:")
+    for parent in signals_by_parent:
+        parent_name = Path(parent).name
+        print(f"  {parent_name}: {parent_file_counts[parent]} files, {parent_sample_totals[parent]} samples")
     
-    # Create combinations with balanced distribution
+    # Prepare weighted sampling by sample counts
     print(f"\nCreating {num_combinations} combinations...")
-    print("Balanced distribution across rate groups:")
-    print("  - rate_group_1: Numeric folders (3,4,5,7,11,12,16,19) - 122.88 MHz (can cross-merge)")
-    print("  - rate_group_2: drone_test_data - 200 MHz (solo only)")
-    print("  - rate_group_3: Named folders (DJI_Inspire_2_RC, NineEagles, etc.) (can cross-merge)")
+    print("Parents will be sampled with probability proportional to their total sample counts.")
+    parent_weights = {}
+    for parent, samples in parent_sample_totals.items():
+        weight = samples if samples > 0 else parent_file_counts[parent]
+        parent_weights[parent] = max(1, weight)
     
     successful = 0
     all_metrics = []
-    
-    # Calculate balanced distribution
-    group_weights = {}
-    for group in rate_groups:
-        if group in signals_by_rate_group:
-            file_count = len(signals_by_rate_group[group])
-            group_weights[group] = file_count
-        else:
-            group_weights[group] = 0
-    
-    print(f"\nRate group file counts: {group_weights}")
+
+    print("\nSampling weights by parent:")
+    for parent, weight in parent_weights.items():
+        parent_name = Path(parent).name
+        print(f"  {parent_name}: weight={weight}")
     
     for i in range(num_combinations):
-        combo_id = i + 1501
+        combo_id = i + 1701
         
         # Determine number of signals (3-2-1 pattern)
         pattern_pos = i % 6
@@ -554,7 +514,7 @@ def main():
         
         print(f"\nCombination {combo_id} ({num_signals} signals):")
         
-        success, metrics = create_combination(signals_by_parent, rate_groups, output_dir, combo_id, num_signals)
+        success, metrics = create_combination(signals_by_parent, parent_weights, output_dir, combo_id, num_signals)
         all_metrics.append(metrics)
         
         if success:
@@ -572,6 +532,7 @@ def main():
     # Calculate detailed metrics
     successful_metrics = [m for m in all_metrics if m['success']]
     failed_metrics = [m for m in all_metrics if not m['success']]
+    parent_stats = {}
     
     if successful_metrics:
         avg_total_time = np.mean([m['total_time'] for m in successful_metrics])
@@ -584,17 +545,19 @@ def main():
         total_samples_processed = sum(m['total_samples'] for m in successful_metrics)
         total_annotations_processed = sum(m['total_annotations'] for m in successful_metrics)
         
-        # Rate group breakdown
-        rate_group_stats = {}
+        # Parent breakdown
+        parent_stats = {}
         for m in successful_metrics:
-            group = m['rate_group']
-            if group not in rate_group_stats:
-                rate_group_stats[group] = {'count': 0, 'total_time': 0, 'avg_time': 0}
-            rate_group_stats[group]['count'] += 1
-            rate_group_stats[group]['total_time'] += m['total_time']
+            parent = m.get('source_parent')
+            if not parent:
+                continue
+            if parent not in parent_stats:
+                parent_stats[parent] = {'count': 0, 'total_time': 0.0}
+            parent_stats[parent]['count'] += 1
+            parent_stats[parent]['total_time'] += m['total_time']
         
-        for group in rate_group_stats:
-            rate_group_stats[group]['avg_time'] = rate_group_stats[group]['total_time'] / rate_group_stats[group]['count']
+        for key, stats in parent_stats.items():
+            stats['avg_time'] = stats['total_time'] / max(stats['count'], 1)
     
     print("\n" + "=" * 60)
     print("SUMMARY")
@@ -617,14 +580,15 @@ def main():
         print(f"Total output data size: {total_output_size / (1024*1024):.1f} MB")
         print(f"Compression ratio: {total_input_size / max(total_output_size, 1):.2f}x")
         
-        print(f"\nRATE GROUP PERFORMANCE:")
-        for group, stats in rate_group_stats.items():
-            print(f"  {group}: {stats['count']} combinations, avg {stats['avg_time']:.2f}s each")
+        print(f"\nPARENT PERFORMANCE:")
+        for parent, stats in parent_stats.items():
+            parent_name = Path(parent).name
+            print(f"  {parent_name}: {stats['count']} combinations, avg {stats['avg_time']:.2f}s each")
     
     print(f"\nOutput directory: {output_dir}")
     
     # Save detailed metrics
-    metrics_file = os.path.join(output_dir, "merger_metrics.txt")
+    metrics_file = Path(output_dir) / "merger_metrics.txt"
     with open(metrics_file, 'w') as f:
         f.write(f"Signal Merger Detailed Metrics\n")
         f.write(f"{'='*60}\n\n")
@@ -647,23 +611,25 @@ def main():
             f.write(f"Total output data size: {total_output_size / (1024*1024):.1f} MB\n")
             f.write(f"Compression ratio: {total_input_size / max(total_output_size, 1):.2f}x\n\n")
             
-            f.write(f"RATE GROUP PERFORMANCE:\n")
-            for group, stats in rate_group_stats.items():
-                f.write(f"  {group}: {stats['count']} combinations, avg {stats['avg_time']:.2f}s each\n")
+            f.write(f"PARENT PERFORMANCE:\n")
+            for parent, stats in parent_stats.items():
+                parent_name = Path(parent).name
+                f.write(f"  {parent_name}: {stats['count']} combinations, avg {stats['avg_time']:.2f}s each\n")
             f.write(f"\n")
         
-        f.write(f"Signals by rate group (files / samples):\n")
-        for group in rate_groups:
-            f.write(f"  {group}: {rate_group_file_counts[group]} files / {rate_group_sample_totals[group]} samples\n")
+        f.write(f"Signals by parent (files / samples / weight):\n")
+        for parent in signals_by_parent:
+            parent_name = Path(parent).name
+            f.write(f"  {parent_name}: {parent_file_counts[parent]} files / {parent_sample_totals[parent]} samples / weight={parent_weights[parent]}\n")
         
         f.write(f"\nDETAILED COMBINATION METRICS:\n")
-        f.write(f"{'ID':<6} {'Success':<7} {'Time':<8} {'Load':<8} {'Mix':<8} {'Save':<8} {'Samples':<10} {'Annotations':<12} {'Rate Group':<15}\n")
-        f.write(f"{'-'*6} {'-'*7} {'-'*8} {'-'*8} {'-'*8} {'-'*8} {'-'*10} {'-'*12} {'-'*15}\n")
+        f.write(f"{'ID':<6} {'Success':<7} {'Time':<8} {'Load':<8} {'Mix':<8} {'Save':<8} {'Samples':<10} {'Annotations':<12} {'Parent':<20}\n")
+        f.write(f"{'-'*6} {'-'*7} {'-'*8} {'-'*8} {'-'*8} {'-'*8} {'-'*10} {'-'*12} {'-'*20}\n")
         
         for m in all_metrics:
             f.write(f"{m['combo_id']:<6} {'✓' if m['success'] else '✗':<7} "
                    f"{m['total_time']:<8.2f} {m['load_time']:<8.2f} {m['mix_time']:<8.2f} {m['save_time']:<8.2f} "
-                   f"{m['total_samples']:<10} {m['total_annotations']:<12} {m['rate_group']:<15}\n")
+                   f"{m['total_samples']:<10} {m['total_annotations']:<12} {Path(m['source_parent']).name if m.get('source_parent') else 'N/A':<20}\n")
     
     print(f"Detailed metrics saved to: {metrics_file}")
 
