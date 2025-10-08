@@ -26,3 +26,7 @@ PyYAML
 
 # System monitoring (for sign_to_anotations_predict.py)
 psutil
+kafka-python
+sigmf
+websockets
+python-dotenv
