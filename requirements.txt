@@ -22,3 +22,6 @@ PyQt5
 
 # YAML support (for train_yolo.py)
 PyYAML
+
+# System monitoring (for sign_to_anotations_predict.py)
+psutil

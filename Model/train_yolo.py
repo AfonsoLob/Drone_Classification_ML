@@ -13,13 +13,54 @@ from ultralytics import YOLO
 import torch
 import glob
 
-def create_detection_dataset(images_dir, labels_dir, output_dir, train_split=0.7, val_split=0.15):
+def collect_images_labels_from_subfolders(base_dir):
     """
-    Create YOLOv8 detection dataset from mixed spectrograms and labels
+    Collect all images and labels from drone subfolders in data_dev_gt
     
     Args:
-        images_dir: Path to mixed spectrogram images
-        labels_dir: Path to YOLO label files  
+        base_dir: Base directory containing drone subfolders (e.g., outputs/data_dev_gt)
+    
+    Returns:
+        List of tuples (image_path, label_path, drone_class)
+    """
+    base_path = Path(base_dir)
+    data_pairs = []
+    
+    # Find all drone folders
+    drone_folders = [d for d in base_path.iterdir() if d.is_dir()]
+    
+    print(f"Found {len(drone_folders)} drone folders:")
+    for folder in drone_folders:
+        print(f"  - {folder.name}")
+    
+    for drone_folder in drone_folders:
+        drone_class = drone_folder.name
+        images_dir = drone_folder / "images"
+        labels_dir = drone_folder / "labels"
+        
+        if not images_dir.exists() or not labels_dir.exists():
+            print(f"Warning: Skipping {drone_class} - missing images or labels directory")
+            continue
+        
+        # Get all image files
+        image_files = list(images_dir.glob("*.png"))
+        
+        for img_path in image_files:
+            label_path = labels_dir / f"{img_path.stem}.txt"
+            if label_path.exists():
+                data_pairs.append((img_path, label_path, drone_class))
+        
+        print(f"  {drone_class}: {len(image_files)} images found")
+    
+    print(f"\nTotal image-label pairs: {len(data_pairs)}")
+    return data_pairs
+
+def create_detection_dataset(base_dir, output_dir, train_split=0.7, val_split=0.15):
+    """
+    Create YOLOv8 detection dataset from groundtruth generator output
+    
+    Args:
+        base_dir: Base directory containing drone subfolders (e.g., outputs/data_dev_gt)
         output_dir: Output directory for organized dataset
         train_split: Fraction of data to use for training (default: 0.7)
         val_split: Fraction of data to use for validation (default: 0.15)
@@ -40,70 +81,72 @@ def create_detection_dataset(images_dir, labels_dir, output_dir, train_split=0.7
                     train_labels_dir, val_labels_dir, test_labels_dir]:
         dir_path.mkdir(parents=True, exist_ok=True)
     
-    # Read classes from class_list.txt
+    # Collect all images and labels from subfolders
+    data_pairs = collect_images_labels_from_subfolders(base_dir)
+    
+    if not data_pairs:
+        print("Error: No image-label pairs found!")
+        return [], 0
+    
+    # Auto-detect classes from folder names
+    classes = sorted(set(drone_class for _, _, drone_class in data_pairs))
+    print(f"\nAuto-detected {len(classes)} classes: {classes}")
+    
+    # Create class mapping
+    class_to_id = {cls: idx for idx, cls in enumerate(classes)}
+    
+    # Save class list
     class_list_path = Path("class_list.txt")
-    if class_list_path.exists():
-        with open(class_list_path, 'r') as f:
-            classes = [line.strip() for line in f.readlines() if line.strip() and not line.startswith('#')]
-    else:
-        # Fallback to hardcoded list if class_list.txt doesn't exist
-        classes = [
-            "DJI_Inspire_2_RC", "DJI_Inspire_2_VL", 
-            "DJI_Matrice_300_RC", "DJI_Matrice_300_VL",
-            "NineEagles", "Q205", "SJRC_F11_Pro",
-            "Spektrum_DX4e", "TaranisQX7_FrSky", "WLtoys", "Unknown"
-        ]
+    with open(class_list_path, 'w') as f:
+        f.write("# Auto-generated class list from data_dev_gt\n")
+        for cls in classes:
+            f.write(f"{cls}\n")
+    print(f"Saved class list to {class_list_path}")
     
-    print(f"Loaded {len(classes)} classes from class_list.txt: {classes}")
-    
-    # Get all image files
-    image_files = list(Path(images_dir).glob("*.png"))
+    # Get just the image paths for shuffling
+    image_files = [img for img, _, _ in data_pairs]
     print(f"Found {len(image_files)} images")
     
     # Shuffle and split data (70-15-15 split)
-    random.shuffle(image_files)
-    train_idx = int(len(image_files) * train_split)
-    val_idx = int(len(image_files) * (train_split + val_split))
+    random.shuffle(data_pairs)
+    train_idx = int(len(data_pairs) * train_split)
+    val_idx = int(len(data_pairs) * (train_split + val_split))
     
-    train_files = image_files[:train_idx]
-    val_files = image_files[train_idx:val_idx]
-    test_files = image_files[val_idx:]
+    train_pairs = data_pairs[:train_idx]
+    val_pairs = data_pairs[train_idx:val_idx]
+    test_pairs = data_pairs[val_idx:]
     
-    print(f"Training images: {len(train_files)} ({train_split*100:.0f}%)")
-    print(f"Validation images: {len(val_files)} ({val_split*100:.0f}%)")
-    print(f"Test images: {len(test_files)} ({(1-train_split-val_split)*100:.0f}%)")
+    print(f"Training images: {len(train_pairs)} ({train_split*100:.0f}%)")
+    print(f"Validation images: {len(val_pairs)} ({val_split*100:.0f}%)")
+    print(f"Test images: {len(test_pairs)} ({(1-train_split-val_split)*100:.0f}%)")
     
     # Process training files
-    for img_path in train_files:
-        label_path = Path(labels_dir) / f"{img_path.stem}.txt"
-        if label_path.exists():
-            # Copy image and label to training directories
-            shutil.copy2(img_path, train_images_dir / img_path.name)
-            shutil.copy2(label_path, train_labels_dir / f"{img_path.stem}.txt")
+    for img_path, label_path, drone_class in train_pairs:
+        # Copy image and label to training directories
+        shutil.copy2(img_path, train_images_dir / img_path.name)
+        shutil.copy2(label_path, train_labels_dir / f"{img_path.stem}.txt")
     
     # Process validation files
-    for img_path in val_files:
-        label_path = Path(labels_dir) / f"{img_path.stem}.txt"
-        if label_path.exists():
-            # Copy image and label to validation directories
-            shutil.copy2(img_path, val_images_dir / img_path.name)
-            shutil.copy2(label_path, val_labels_dir / f"{img_path.stem}.txt")
+    for img_path, label_path, drone_class in val_pairs:
+        # Copy image and label to validation directories
+        shutil.copy2(img_path, val_images_dir / img_path.name)
+        shutil.copy2(label_path, val_labels_dir / f"{img_path.stem}.txt")
     
     # Process test files
-    for img_path in test_files:
-        label_path = Path(labels_dir) / f"{img_path.stem}.txt"
-        if label_path.exists():
-            # Copy image and label to test directories
-            shutil.copy2(img_path, test_images_dir / img_path.name)
-            shutil.copy2(label_path, test_labels_dir / f"{img_path.stem}.txt")
+    for img_path, label_path, drone_class in test_pairs:
+        # Copy image and label to test directories
+        shutil.copy2(img_path, test_images_dir / img_path.name)
+        shutil.copy2(label_path, test_labels_dir / f"{img_path.stem}.txt")
     
-    print("Dataset preparation complete!")
+    print("\nDataset preparation complete!")
     print(f"Training images: {len(list(train_images_dir.glob('*.png')))}")
     print(f"Training labels: {len(list(train_labels_dir.glob('*.txt')))}")
     print(f"Validation images: {len(list(val_images_dir.glob('*.png')))}")
     print(f"Validation labels: {len(list(val_labels_dir.glob('*.txt')))}")
     print(f"Test images: {len(list(test_images_dir.glob('*.png')))}")
     print(f"Test labels: {len(list(test_labels_dir.glob('*.txt')))}")
+    
+    return classes, len(classes)
 
 def extract_class_from_label(label_path, classes):
     """
@@ -346,45 +389,43 @@ def validate_model(model_path=None):
     
     return results
 
-def main():
+def main(base_dir="outputs/data_dev_gt", epochs=100, batch_size=16, imgsz=640):
     """Main function"""
-    print(" YOLOv8 RF Signal Detection Training")
+    print("🚁 YOLOv8 RF Signal Detection Training")
     print("=" * 50)
     
     # Set random seed for reproducibility
     random.seed(42)
     
-    # Paths
-    images_dir = "outputs/mixed/images"
-    labels_dir = "outputs/mixed/labels"
+    # Paths - use groundtruth generator output
     output_dir = "yolo8_rf_detection/dataset"
     
-    # Check if input directories exist
-    if not os.path.exists(images_dir):
-        print(f" Images directory not found: {images_dir}")
+    # Check if input directory exists
+    if not os.path.exists(base_dir):
+        print(f"❌ Base directory not found: {base_dir}")
+        print(f"   Please run groudtruth_generator.py first to generate training data")
         return
     
-    if not os.path.exists(labels_dir):
-        print(f" Labels directory not found: {labels_dir}")
+    # Create detection dataset and auto-detect classes
+    print("📊 Creating detection dataset...")
+    classes, num_classes = create_detection_dataset(base_dir, output_dir)
+    
+    if not classes:
+        print("❌ No classes detected. Cannot proceed with training.")
         return
     
-    # Create detection dataset
-    print(" Creating detection dataset...")
-    create_detection_dataset(images_dir, labels_dir, output_dir)
-    
-    # Read classes from class_list.txt
-    class_list_path = Path("class_list.txt")
-    if class_list_path.exists():
-        with open(class_list_path, 'r') as f:
-            classes = [line.strip() for line in f.readlines() if line.strip() and not line.startswith('#')]
-    else:
-        classes = []
-    
+    # Create dataset YAML
     dataset_yaml, num_classes = create_dataset_yaml(output_dir, classes)
     
     # Start training
-    print("\n Starting training...")
-    success = train_rf_detection_model(dataset_yaml, num_classes=num_classes)
+    print("\n🚀 Starting training...")
+    success = train_rf_detection_model(
+        dataset_yaml, 
+        epochs=epochs,
+        batch_size=batch_size,
+        imgsz=imgsz,
+        num_classes=num_classes
+    )
     
     if success:
         print("\n Training completed successfully!")
@@ -401,6 +442,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description='Train YOLOv8 RF Signal Detection')
     parser.add_argument('--validate', action='store_true', help='Validate the trained model')
     parser.add_argument('--model-path', type=str, help='Path to model for validation')
+    parser.add_argument('--base-dir', type=str, default='outputs/data_dev_gt', 
+                        help='Base directory containing drone subfolders (default: outputs/data_dev_gt)')
     parser.add_argument('--epochs', type=int, default=100, help='Number of training epochs')
     parser.add_argument('--batch-size', type=int, default=16, help='Batch size for training')
     parser.add_argument('--imgsz', type=int, default=640, help='Image size for training')
@@ -410,4 +453,9 @@ if __name__ == "__main__":
     if args.validate:
         validate_model(args.model_path)
     else:
-        main()
+        main(
+            base_dir=args.base_dir,
+            epochs=args.epochs,
+            batch_size=args.batch_size,
+            imgsz=args.imgsz
+        )

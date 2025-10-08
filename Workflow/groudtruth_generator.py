@@ -410,7 +410,7 @@ def parse_avg_kernel(value: str) -> Tuple[int, int]:
 
 def main():
     parser = argparse.ArgumentParser(description="Create YOLO training assets from SigMF annotations")
-    parser.add_argument("inputs", nargs="+", help="SigMF .sigmf-meta files or directories")
+    parser.add_argument("inputs", nargs="*", help="SigMF .sigmf-meta files or directories")
     parser.add_argument("--output", type=Path, default="outputs/data_dev_gt", help="Output directory root")
     parser.add_argument("--class-file", type=Path, default="class_list.txt", help="File listing class names (one per line)")
     parser.add_argument("--classes", nargs="*", help="Class names listed directly on the command line")
@@ -422,9 +422,75 @@ def main():
     parser.add_argument("--dynamic-range", type=float, default=60.0, help="Dynamic range in dB")
     parser.add_argument("--n_images", type=int, default=10, help="Maximum number of images to generate (0=all)")
     parser.add_argument("--no-overlay", action="store_true", help="Skip generating overlay images (faster processing)")
+    
+    # Batch processing options
+    parser.add_argument("--all-drones", action="store_true", help="Process all drone folders from base directory")
+    parser.add_argument("--drone-folders", nargs="*", help="Specific drone folders to process")
+    parser.add_argument("--base-dir", type=Path, default="data_dev/Drone_RF_Dataset_Basak", 
+                        help="Base directory for drone folders (used with --all-drones or --drone-folders)")
+    parser.add_argument("--auto-detect-classes", action="store_true", 
+                        help="Auto-detect classes from annotations (useful for batch processing)")
+    
     args = parser.parse_args()
-
-    class_map = load_class_map(args.classes, args.class_file)
+    
+    # Define all available drone folders
+    ALL_DRONE_FOLDERS = [
+        "DJI_Inspire_2_RC", "DJI_Inspire_2_VL", 
+        "DJI_Matrice_300_RC", "DJI_Matrice_300_VL",
+        "NineEagles", "Q205", "SJRC_F11_Pro",
+        "Spektrum_DX4e", "TaranisQX7_FrSky", "WLtoys",
+        "3", "4", "5", "7", "11", "12", "16", "19"
+    ]
+    
+    # Determine input paths
+    input_paths = []
+    
+    if args.all_drones:
+        # Process all drone folders
+        print(f"Processing all drone folders from: {args.base_dir}")
+        for folder_name in ALL_DRONE_FOLDERS:
+            folder_path = args.base_dir / folder_name
+            if folder_path.exists():
+                input_paths.append((folder_name, folder_path))
+            else:
+                print(f"Folder not found: {folder_path}")
+    
+    elif args.drone_folders:
+        # Process specific drone folders
+        print(f"Processing specified drone folders from: {args.base_dir}")
+        for folder_name in args.drone_folders:
+            folder_path = args.base_dir / folder_name
+            if folder_path.exists():
+                input_paths.append((folder_name, folder_path))
+            else:
+                print(f"Folder not found: {folder_path}")
+    
+    else:
+        # Traditional mode: use provided inputs
+        if not args.inputs:
+            parser.error("Either provide input paths or use --all-drones/--drone-folders")
+        input_paths = [(None, Path(p)) for p in args.inputs]
+    
+    # Auto-detect classes function
+    def auto_detect_classes_from_folder(folder_path):
+        """Extract unique class labels from annotations in a folder"""
+        classes = set()
+        meta_files = list(folder_path.rglob("*.sigmf-meta"))[:5]  # Check first 5 files
+        
+        for meta_file in meta_files:
+            try:
+                import json
+                with open(meta_file, 'r') as f:
+                    meta = json.load(f)
+                    annotations = meta.get('annotations', [])
+                    for ann in annotations:
+                        label = ann.get('core:label', '')
+                        if label:
+                            classes.add(label)
+            except Exception:
+                continue
+        
+        return sorted(list(classes))
 
     out_root = Path(args.output)
     out_root.mkdir(parents=True, exist_ok=True)
@@ -432,13 +498,40 @@ def main():
     # Timing metrics collection
     all_metrics = []
     total_start_time = time.time()
-
-    for path_str in args.inputs:
-        path = Path(path_str)
+    
+    # Process each input (folder or file)
+    for folder_name, path in input_paths:
+        # Determine output directory
+        if folder_name:
+            # Batch mode: create subfolder for each drone type
+            current_out_root = out_root / folder_name
+            print(f"\n{'='*70}")
+            print(f"Processing: {folder_name}")
+            print(f"{'='*70}")
+        else:
+            # Traditional mode
+            current_out_root = out_root
+        
+        current_out_root.mkdir(parents=True, exist_ok=True)
+        
+        # Auto-detect classes if requested
+        if args.auto_detect_classes and path.is_dir():
+            detected_classes = auto_detect_classes_from_folder(path)
+            if detected_classes:
+                print(f"Auto-detected classes: {', '.join(detected_classes)}")
+                class_map = {label: idx for idx, label in enumerate(detected_classes)}
+            else:
+                print(f"No classes detected, using provided class map")
+                class_map = load_class_map(args.classes, args.class_file)
+        else:
+            class_map = load_class_map(args.classes, args.class_file)
+        
+        # Get meta files from current path
         if path.is_dir():
             meta_files = list(path.rglob("*.sigmf-meta"))
         else:
             meta_files = [path]
+        
         for meta_path in meta_files:
             print(f"Processing {meta_path}")
             file_start = time.time()
@@ -446,7 +539,7 @@ def main():
             metrics = process_file(
                 meta_path,
                 class_map,
-                out_root,
+                current_out_root,
                 args.window,
                 args.step,
                 args.rbw,
