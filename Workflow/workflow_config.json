@@ -113,7 +113,7 @@
             "label": "FHSS/???",
             "min_bw": 600000,
             "max_bw": 5500000,
-            "min_len": 0.00005,
+            "min_len": 0.0003,
             "max_len": 0.4
           }
         }
@@ -223,7 +223,7 @@
     },
     {
       "name": "Mavic 2 Enterprise VL",
-      "paths": ["data_dev/Drone_RF_Dataset_Basak/3", "data_dev/Drone_RF_Dataset_Basak/4"],
+      "paths": ["data_dev/Day1/3", "data_dev/Day1/4"],
       "steps": [
         {
           "detector": "Utils/burst_detector_2.py",
@@ -240,7 +240,7 @@
     },
     {
       "name": "Mavic 2 Enterprise RC",
-      "paths": ["data_dev/Drone_RF_Dataset_Basak/3", "data_dev/Drone_RF_Dataset_Basak/4"],
+      "paths": ["data_dev/Day1/3", "data_dev/Day1/4"],
       "steps": [
         {
           "detector": "Utils/burst_detector_2.py",
@@ -258,7 +258,7 @@
     },
     {
       "name": "Falcon 8+",
-      "paths": ["data_dev/Drone_RF_Dataset_Basak/5"],
+      "paths": ["data_dev/Day1/5"],
       "steps": [
         {
           "detector": "Utils/burst_detector.py",
@@ -275,7 +275,7 @@
     },
     {
       "name": "BVQ418 VL",
-      "paths": ["data_dev/Drone_RF_Dataset_Basak/7"],
+      "paths": ["data_dev/Day1/7"],
       "steps": [
         {
           "detector": "Utils/burst_detector_2.py",
@@ -292,7 +292,7 @@
     },
     {
       "name": "BVQ418 RC",
-      "paths": ["data_dev/Drone_RF_Dataset_Basak/7"],
+      "paths": ["data_dev/Day1/7"],
       "steps": [
         {
           "detector": "Utils/burst_detector_2.py",
@@ -310,7 +310,7 @@
     },
     {
       "name": "Parrot Anafi",
-      "paths": ["data_dev/Drone_RF_Dataset_Basak/11", "data_dev/Drone_RF_Dataset_Basak/12", "data_dev/Drone_RF_Dataset_Basak/19"],
+      "paths": ["data_dev/Day1/11", "data_dev/Day1/12", "data_dev/Day1/19"],
       "steps": [
         {
           "detector": "Utils/burst_detector_3.py",
@@ -327,7 +327,7 @@
     },
     { 
       "name": "DJI Matrice 350 RC",
-      "paths": ["data_dev/Drone_RF_Dataset_Basak/16"],
+      "paths": ["data_dev/Day1/16"],
       "steps": [
         {
           "detector": "Utils/burst_detector_2.py",
