@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
 Random Spectrogram Merger
-Creates random combinations of signals with 0.1s segments and proper annotation filtering
+Creates random combinations of signals with random 0.1s segments from anywhere in the files
+and proper annotation filtering for maximum diversity
 """
 
 import os
@@ -121,9 +122,9 @@ def filter_annotations_for_segment(
     return filtered
 
 
-def load_signal_with_crop(meta_path: str, crop_duration: float = 0.1):
+def load_signal_with_random_crop(meta_path: str, crop_duration: float = 0.1):
     """
-    Load only the first crop_duration seconds of signal data with matching annotations.
+    Load a random crop_duration seconds segment from anywhere in the signal data with matching annotations.
     Returns dict with cropped data, metadata, and filtered annotations.
     """
     try:
@@ -132,6 +133,12 @@ def load_signal_with_crop(meta_path: str, crop_duration: float = 0.1):
         fs = smf.get_global_field(SigMFFile.SAMPLE_RATE_KEY)
         cf = smf.get_capture_info(0).get(SigMFFile.FREQUENCY_KEY, 0)
 
+        # First, determine the total length of the signal
+        total_samples = estimate_sample_count(meta_path)
+        if total_samples <= 0:
+            print(f"  - Warning: Could not determine sample count for {meta_path}")
+            return None
+
         # Determine how many samples we need for the requested duration
         target_samples = None
         if fs and crop_duration and crop_duration > 0:
@@ -139,26 +146,40 @@ def load_signal_with_crop(meta_path: str, crop_duration: float = 0.1):
             if target_samples < 0:
                 target_samples = None
 
-        data = None
-        start_sample = 0
+        if not target_samples or target_samples <= 0:
+            print(f"  - Warning: Invalid target samples for {meta_path}")
+            return None
 
-        if target_samples and target_samples > 0:
-            try:
-                data = smf.read_samples(start_index=start_sample, count=target_samples)
-            except TypeError:
-                # Older sigmf libraries may not support count/start_index
-                data = smf.read_samples()
-                data = data[start_sample:start_sample + target_samples]
+        # Calculate random start position
+        # Ensure we don't go beyond the end of the file
+        max_start = max(0, total_samples - target_samples)
+        if max_start <= 0:
+            # File is too short, just take what we can
+            start_sample = 0
+            target_samples = min(target_samples, total_samples)
         else:
-            data = smf.read_samples()
+            # Pick a random start position
+            start_sample = random.randint(0, max_start)
+
+        data = None
+
+        # Read the random segment
+        try:
+            data = smf.read_samples(start_index=start_sample, count=target_samples)
+        except TypeError:
+            # Older sigmf libraries may not support count/start_index
+            # Read the whole file and slice
+            full_data = smf.read_samples()
+            end_sample = min(start_sample + target_samples, len(full_data))
+            data = full_data[start_sample:end_sample]
 
         if data is None or len(data) == 0:
-            print(f"  - Warning: No samples read from {meta_path}")
+            print(f"  - Warning: No samples read from {meta_path} (start: {start_sample}, count: {target_samples})")
             return None
 
         segment_length = len(data)
         
-        # Filter and adjust annotations
+        # Filter and adjust annotations for the random segment
         original_annotations = smf._metadata.get('annotations', [])
         filtered_annotations = filter_annotations_for_segment(
             original_annotations, start_sample, segment_length, fs
@@ -172,7 +193,8 @@ def load_signal_with_crop(meta_path: str, crop_duration: float = 0.1):
             'file_path': str(meta_path),
             'drone_type': extract_drone_type_from_filename(str(meta_path)),
             'original_start_sample': start_sample,
-            'crop_duration': crop_duration
+            'crop_duration': crop_duration,
+            'total_file_samples': total_samples
         }
     except Exception as e:
         print(f"Error loading {meta_path}: {e}")
@@ -261,7 +283,10 @@ def save_mixed_metadata(signals, ratios, mixed_data, mixed_fs, mixed_cf, output_
                     "params": {
                         "source_files": [s['file_path'] for s in signals],
                         "drone_types": [s['drone_type'] for s in signals],
-                        "crop_duration": signals[0].get('crop_duration', 0.1)
+                        "crop_duration": signals[0].get('crop_duration', 0.1),
+                        "random_segments": True,
+                        "start_positions": [s['original_start_sample'] for s in signals],
+                        "total_file_samples": [s['total_file_samples'] for s in signals]
                     },
                     "related_fields": [
                         "core:sample_start", "core:sample_count",
@@ -400,7 +425,7 @@ def create_combination(signals_by_parent, parent_weights, output_dir, combo_id, 
             if data_path.exists():
                 metrics['input_file_sizes'].append(data_path.stat().st_size)
 
-            signal_data = load_signal_with_crop(str(meta_file), crop_duration=0.1)
+            signal_data = load_signal_with_random_crop(str(meta_file), crop_duration=0.1)
             if signal_data and len(signal_data['data']) > 0:
                 signal_data['source_parent'] = selected_parent
                 signal_data['source_folder'] = str(meta_path.parent)
@@ -408,7 +433,8 @@ def create_combination(signals_by_parent, parent_weights, output_dir, combo_id, 
                 metrics['total_samples'] += len(signal_data['data'])
                 metrics['total_annotations'] += len(signal_data['annotations'])
                 print(f"  - Loaded {meta_path}: {len(signal_data['data'])} samples, "
-                      f"{len(signal_data['annotations'])} annotations")
+                      f"{len(signal_data['annotations'])} annotations "
+                      f"(start: {signal_data['original_start_sample']}/{signal_data['total_file_samples']})")
             else:
                 print(f"  - Warning: Failed to load {meta_file}")
                 return False, metrics
@@ -449,7 +475,7 @@ def create_combination(signals_by_parent, parent_weights, output_dir, combo_id, 
 def main():
     """Main function"""
     print("=" * 60)
-    print("SIGNAL MERGER - Random 0.1s Segments")
+    print("SIGNAL MERGER - Random 0.1s Segments from Anywhere in Files")
     print("=" * 60)
     
     start_time = time.time()
@@ -459,8 +485,8 @@ def main():
         Path("./data_dev/Day1"),
         Path("./data_dev/Drone_RF_Dataset_Basak"),
     ]
-    output_dir = Path("/media/afonso/extraSpace/random_combinations")
-    num_combinations = 500
+    output_dir = Path("./random_combinations")
+    num_combinations = 5  # Test with just 5 combinations first
 
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -595,7 +621,7 @@ def main():
         f.write(f"Total combinations: {successful}/{num_combinations}\n")
         f.write(f"Failed combinations: {len(failed_metrics)}\n")
         f.write(f"Total time: {total_time:.2f}s\n")
-        f.write(f"Crop duration: 0.1s per signal\n\n")
+        f.write(f"Crop duration: 0.1s per signal (random segments from anywhere in files)\n\n")
         
         if successful_metrics:
             f.write(f"PERFORMANCE METRICS:\n")
