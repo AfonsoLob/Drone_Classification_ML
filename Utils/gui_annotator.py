@@ -31,10 +31,12 @@ SCRIPTS_ROOT = PROJECT_ROOT / "annotation-scripts-main"
 sys.path.append(str(SCRIPTS_ROOT))
 from burst_detector import main as burst_detector_main  # type: ignore
 from burst_detector_2 import main as burst_detector2_main  # type: ignore
+from burst_detector_3 import main as burst_detector3_main  # type: ignore
 
 DETECTORS = {
     "(burst_detector)": burst_detector_main,
     "(burst_detector_2)": burst_detector2_main,
+    "(burst_detector_3)": burst_detector3_main,
 }
 
 
@@ -55,6 +57,8 @@ class AppState:
     rectangles: List[Rectangle] = field(default_factory=list)
     image: Optional[Image.Image] = None
     image_tk: Optional[ImageTk.PhotoImage] = None
+    waveform_image: Optional[Image.Image] = None
+    waveform_image_tk: Optional[ImageTk.PhotoImage] = None
     drawing_rect: Optional[int] = None
     start_x: int = 0
     start_y: int = 0
@@ -182,6 +186,7 @@ class AnnotatorApp(tk.Tk):
         content.grid(row=1, column=0, sticky="nsew")
         content.columnconfigure(0, weight=1)
         content.rowconfigure(0, weight=1)
+        content.rowconfigure(1, weight=0)
 
         # Spectrogram canvas
         self.canvas = tk.Canvas(content, bg="black", relief="sunken", bd=2)
@@ -189,6 +194,10 @@ class AnnotatorApp(tk.Tk):
         self.canvas.bind("<ButtonPress-1>", self.on_press)
         self.canvas.bind("<B1-Motion>", self.on_drag)
         self.canvas.bind("<ButtonRelease-1>", self.on_release)
+
+        # Waveform canvas
+        self.waveform_canvas = tk.Canvas(content, bg="black", relief="sunken", bd=2, height=150)
+        self.waveform_canvas.grid(row=1, column=0, sticky="ew", pady=(8, 0))
 
         # Rectangle list (horizontal at bottom)
         list_frame = tk.Frame(self, bg="#f5f5f5", relief="sunken", bd=1)
@@ -299,8 +308,30 @@ class AnnotatorApp(tk.Tk):
         self.canvas.create_image(0, 0, anchor="nw", image=self.state.image_tk)
         self.canvas.config(width=self.state.image.width, height=self.state.image.height)
 
+        # Waveform plot (magnitude)
+        time_axis = np.arange(len(samples)) / fs if fs else np.arange(len(samples))
+        waveform = np.abs(samples)
+        fig_wf, ax_wf = plt.subplots(figsize=(10, 2))
+        ax_wf.plot(time_axis, waveform, color="#00d9ff", linewidth=0.7)
+        ax_wf.set_xlim(time_axis[0], time_axis[-1] if len(time_axis) > 0 else 0)
+        ax_wf.set_xticks([])
+        ax_wf.set_yticks([])
+        for spine in ax_wf.spines.values():
+            spine.set_visible(False)
+        buf_wf = io.BytesIO()
+        fig_wf.savefig(buf_wf, format="png", dpi=150, bbox_inches='tight', pad_inches=0)
+        plt.close(fig_wf)
+        buf_wf.seek(0)
+
+        self.state.waveform_image = Image.open(buf_wf)
+        self.state.waveform_image_tk = ImageTk.PhotoImage(self.state.waveform_image)
+        self.waveform_canvas.delete("all")
+        self.waveform_canvas.create_image(0, 0, anchor="nw", image=self.state.waveform_image_tk)
+        self.waveform_canvas.config(width=self.state.waveform_image.width, height=self.state.waveform_image.height)
+
         # Force canvas update
         self.canvas.update()
+        self.waveform_canvas.update()
 
         self.state.fs = fs
         self.state.cf = cf
