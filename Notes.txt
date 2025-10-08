@@ -1,8 +1,0 @@
-Eles podem configurar na maquina em tempo real
-Podemos fazer menos resolucao na maquina mas nao contar com esses tempos
-Consideramos que ADC só considerámos estes sinais
-Para não contabilizar depois nas contas da latência
-
-Ambiente de SNR alto
-
-Bitmap para otimizacao de remocao
