@@ -1,19 +1,31 @@
-# Auto-generated class list from data_dev_gt
-11
-12
-16
-19
-3
-4
-5
-7
-DJI_Inspire_2_RC
-DJI_Inspire_2_VL
-DJI_Matrice_300_RC
-DJI_Matrice_300_VL
-NineEagles
-Q205
-SJRC_F11_Pro
-Spektrum_DX4e
-TaranisQX7_FrSky
-WLtoys
+WiFi-DSSS
+WiFi
+WiFi-10MHz
+WiFi-5MHz
+WiFi-4MHz
+WiFi-2MHz
+WiFi-1MHz
+Bluetooth
+Bluetooth LE
+Light RC
+Light VL
+OcuSync RC
+OcuSync RC-C
+OcuSync VL
+DroneID
+DroneID2
+SkyLink RC
+SkyLink VL
+ExpressLRS
+Analog Video
+Spekt DSMX
+Spekt DSMX ?
+SJRC RC
+Yuneec RC
+Crossfire
+FHSS/FSK2
+FHSS/FSK2/MAVLink
+FHSS/???
+???
+BVQ418 RC
+BVQ418 VL
