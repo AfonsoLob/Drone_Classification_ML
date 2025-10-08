@@ -29,6 +29,51 @@ def write_cf32_data(path: Path, data: np.ndarray) -> None:
     np.asarray(data, dtype=np.complex64).view(np.float32).tofile(path)
 
 
+def _bytes_per_sample_from_datatype(datatype: str) -> int:
+    if not datatype:
+        return 8  # default to cf32
+    dtype = datatype.lower()
+    # determine if complex or real
+    is_complex = dtype.startswith('c')
+    if dtype.startswith('c') or dtype.startswith('r'):
+        dtype = dtype[1:]  # remove leading c/r
+    digits = ''.join(ch for ch in dtype if ch.isdigit())
+    if digits:
+        bits = int(digits)
+        if bits <= 0:
+            bits = 32
+    else:
+        bits = 32
+    bytes_per_component = max(1, bits // 8)
+    components = 2 if is_complex else 1
+    return bytes_per_component * components
+
+
+def estimate_sample_count(meta_path: Path) -> int:
+    """Estimate number of samples using metadata or raw file size."""
+    try:
+        smf = sigmf.sigmffile.fromfile(str(meta_path), skip_checksum=True)
+        datatype = smf.get_global_field("core:datatype")
+        bytes_per_sample = _bytes_per_sample_from_datatype(datatype)
+
+        data_path = meta_path.with_suffix('.sigmf-data')
+        if data_path.exists():
+            size_bytes = data_path.stat().st_size
+            if size_bytes >= bytes_per_sample > 0:
+                return size_bytes // bytes_per_sample
+
+        count = smf.get_global_field("core:sample_count")
+        if count is not None:
+            return int(count)
+        try:
+            return int(smf.count_samples())
+        except Exception:
+            data = smf.read_samples()
+            return len(data)
+    except Exception:
+        return 0
+
+
 def crop_random_segment(data: np.ndarray, fs: float, duration_s: float) -> tuple:
     """
     Return a random contiguous segment of length duration_s seconds.
@@ -265,70 +310,65 @@ def save_mixed_metadata(signals, ratios, mixed_data, mixed_fs, mixed_cf, output_
         return False
 
 
-def get_available_signals(base_data_dir):
-    """Get list of available signal files by drone type"""
-    signals_by_type = {}
-    
-    drone_folders = [
-        "DJI_Inspire_2_RC", "DJI_Inspire_2_VL", 
-        "DJI_Matrice_300_RC", "DJI_Matrice_300_VL",
-        "NineEagles", "Q205", "SJRC_F11_Pro",
-        "Spektrum_DX4e", "TaranisQX7_FrSky", "WLtoys"
-    ]
-    
-    for folder_name in drone_folders:
-        folder_path = os.path.join(base_data_dir, folder_name)
-        if not os.path.exists(folder_path):
-            continue
-        
-        pattern = os.path.join(folder_path, "*.sigmf-meta")
-        files = glob.glob(pattern)[:50]  # Limit to 50 files per type
-        
+def get_available_signals(base_data_dir, parent_folders=None):
+    """Collect available .sigmf-meta files grouped by parent folder."""
+    signals_by_parent = {}
+
+    if not os.path.isdir(base_data_dir):
+        return signals_by_parent
+
+    if parent_folders:
+        parents = [folder for folder in parent_folders
+                   if os.path.isdir(os.path.join(base_data_dir, folder))]
+    else:
+        parents = [entry.name for entry in os.scandir(base_data_dir) if entry.is_dir()]
+
+    for parent in parents:
+        root = os.path.join(base_data_dir, parent)
+        pattern = os.path.join(root, "**", "*.sigmf-meta")
+        files = glob.glob(pattern, recursive=True)
         if files:
-            signals_by_type[folder_name] = files
-    
-    return signals_by_type
+            signals_by_parent[parent] = files
+
+    return signals_by_parent
 
 
-def create_combination(signals_by_type, output_dir, combo_id, num_signals=3):
-    """Create a single combination of signals"""
+def create_combination(signals_by_parent, parents, parent_weights, output_dir, combo_id, num_signals=3):
+    """Create a single combination of signals from a randomly chosen parent folder."""
     try:
-        # Select random drone types
-        available_types = list(signals_by_type.keys())
-        if len(available_types) < num_signals:
-            num_signals = len(available_types)
-        
-        selected_types = random.sample(available_types, num_signals)
-        
-        # Load and crop signals
+        if not parents or num_signals <= 0:
+            return False
+
+        parent = random.choices(parents, weights=parent_weights, k=1)[0] if parent_weights else random.choice(parents)
+        files = signals_by_parent.get(parent, [])
+        if not files:
+            return False
+
+        k = min(num_signals, len(files))
+        selected_files = random.sample(files, k)
+
         signals = []
-        for drone_type in selected_types:
-            signal_file = random.choice(signals_by_type[drone_type])
-            signal_data = load_signal_with_crop(signal_file, crop_duration=0.1)
-            
+        for meta_file in selected_files:
+            signal_data = load_signal_with_crop(meta_file, crop_duration=0.1)
             if signal_data and len(signal_data['data']) > 0:
+                signal_data['parent_folder'] = parent
                 signals.append(signal_data)
-                print(f"  - Loaded {drone_type}: {len(signal_data['data'])} samples, "
+                print(f"  - Loaded {parent}/{signal_data['drone_type']}: {len(signal_data['data'])} samples, "
                       f"{len(signal_data['annotations'])} annotations")
             else:
-                print(f"  - Warning: Failed to load {drone_type}")
+                print(f"  - Warning: Failed to load {meta_file}")
                 return False
-        
-        if len(signals) < num_signals:
-            return False
-        
-        # Mix signals
+
         mixed_data, mixed_fs, mixed_cf, ratios = create_mixed_signal(signals)
-        
+
         if mixed_data is None:
             return False
-        
-        # Save result
+
         output_path = os.path.join(output_dir, f"mixed_{combo_id}.sigmf-meta")
         success = save_mixed_metadata(signals, ratios, mixed_data, mixed_fs, mixed_cf, output_path)
-        
+
         return success
-        
+
     except Exception as e:
         print(f"Error creating combination: {e}")
         return False
@@ -343,24 +383,47 @@ def main():
     start_time = time.time()
     
     # Configuration
-    base_data_dir = "./data_dev/Drone_RF_Dataset_Basak"
+    base_data_dir = "./data_dev"
+    parent_folders = ["Day1", "Drone_RF_Dataset_Basak"]
     output_dir = "random_combinations"
-    num_combinations = int(os.environ.get("RSM_NUM_COMBINATIONS", 200))
-    
+    num_combinations = 200
+
     if not os.path.exists(base_data_dir):
         print(f"Error: Data directory not found: {base_data_dir}")
         return
-    
+
     os.makedirs(output_dir, exist_ok=True)
-    
+
     # Get available signals
     print("\nScanning for signals...")
-    signals_by_type = get_available_signals(base_data_dir)
-    
-    total_signals = sum(len(files) for files in signals_by_type.values())
-    print(f"Found {total_signals} signals from {len(signals_by_type)} drone types:")
-    for drone_type, files in signals_by_type.items():
-        print(f"  {drone_type}: {len(files)} files")
+    print(f"Base directory: {base_data_dir}")
+    if parent_folders:
+        print(f"Parent folders filter: {', '.join(parent_folders)}")
+    else:
+        print("Parent folders filter: ALL")
+
+    signals_by_parent = get_available_signals(base_data_dir, parent_folders)
+    if not signals_by_parent:
+        print("No signals found; exiting.")
+        return
+
+    parents = list(signals_by_parent.keys())
+    parent_file_counts = {parent: len(files) for parent, files in signals_by_parent.items()}
+    parent_sample_totals = {
+        parent: sum(estimate_sample_count(Path(meta)) for meta in files)
+        for parent, files in signals_by_parent.items()
+    }
+
+    total_files = sum(parent_file_counts.values())
+    total_samples = sum(parent_sample_totals.values())
+
+    print(f"Found {total_files} files ({total_samples} samples) across {len(signals_by_parent)} parent folders:")
+    for parent in parents:
+        print(f"  {parent}: {parent_file_counts[parent]} files, {parent_sample_totals[parent]} samples")
+
+    parent_weights = [parent_sample_totals[parent] for parent in parents]
+    if not any(parent_weights):
+        parent_weights = None
     
     # Create combinations (3-2-1 pattern)
     print(f"\nCreating {num_combinations} combinations...")
@@ -382,7 +445,7 @@ def main():
         
         print(f"\nCombination {combo_id} ({num_signals} signals):")
         
-        if create_combination(signals_by_type, output_dir, combo_id, num_signals):
+        if create_combination(signals_by_parent, parents, parent_weights, output_dir, combo_id, num_signals):
             successful += 1
             if successful % 20 == 0:
                 print(f"\n>>> Progress: {successful}/{num_combinations} completed")
@@ -407,9 +470,9 @@ def main():
         f.write(f"Total time: {total_time:.2f}s\n")
         f.write(f"Average time: {total_time/max(successful,1):.2f}s\n")
         f.write(f"Crop duration: 0.1s per signal\n")
-        f.write(f"\nSignals by type:\n")
-        for dtype, files in signals_by_type.items():
-            f.write(f"  {dtype}: {len(files)} files\n")
+        f.write(f"\nSignals by parent folder (files / samples):\n")
+        for parent in parents:
+            f.write(f"  {parent}: {parent_file_counts[parent]} files / {parent_sample_totals[parent]} samples\n")
     
     print(f"Metrics saved to: {metrics_file}")
 
