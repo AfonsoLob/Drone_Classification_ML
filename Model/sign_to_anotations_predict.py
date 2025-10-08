@@ -2,32 +2,33 @@
 """Signal-based YOLO detection with automatic folder scanning and comprehensive metrics.
 
 Usage examples:
-  # Process single file pair
-  python sign_to_anotations_predict.py \
-    --model best.pt \
-    --signal-data path/to/file.sigmf-data \
-    --signal-meta path/to/file.sigmf-meta \
-    --output predictions/
-  
-  # Auto-scan folder for all SigMF files
+  # Process all files in a folder (most common usage)
   python sign_to_anotations_predict.py \
     --model best.pt \
     --input-folder data_dev/Drone_RF_Dataset_Basak/DJI_Inspire_2_RC \
     --output predictions/
   
-  # Process with custom confidence
+  # Process first 5 files in a folder
   python sign_to_anotations_predict.py \
     --model best.pt \
     --input-folder mixed_signals/ \
     --output predictions/ \
-    --confidence 0.3
+    --max-files 5
   
-  # Process large files with memory limit (10M samples)
+  # Process with custom confidence and memory limit
   python sign_to_anotations_predict.py \
     --model best.pt \
     --input-folder data_dev/RF_Control_Video_Signal_Recordings_Vuorenmaa \
     --output predictions/ \
+    --confidence 0.3 \
     --max-samples 10000000
+  
+  # Process single file pair (alternative mode)
+  python sign_to_anotations_predict.py \
+    --model best.pt \
+    --signal-data path/to/file.sigmf-data \
+    --signal-meta path/to/file.sigmf-meta \
+    --output predictions/
 """
 
 import os
@@ -231,7 +232,7 @@ def process_single_file(
         sample_rate = float(g.get('core:sample_rate', 100000000.0))
         center_freq = float(captures[0].get('core:frequency', 2440000000.0)) if captures else 2440000000.0
         metrics['load_meta_time'] = time.time() - load_start
-        
+
         # 2. Load signal data (with optional sample limit)
         load_data_start = time.time()
         samples = _read_sigmf_data(data_path, datatype, max_samples=max_samples)
@@ -264,7 +265,7 @@ def process_single_file(
         img_w = spec_info['image_width_px']
         f = spec_info['frequencies_hz']
         t = spec_info['times_s']
-        
+
         sigmf_annotations = []
         for d in detections:
             sample_start, sample_count, f_lower, f_upper = _map_bbox_to_sigmf_edges(
@@ -282,7 +283,7 @@ def process_single_file(
                 'class': d['class_name'],
                 'confidence': d['confidence']
             })
-        
+
         # Update metadata
         updated_meta = dict(meta)
         out_global = updated_meta.get('global', {})
@@ -323,7 +324,7 @@ def process_single_file(
         out_meta_path = output_dir / meta_path.name
         with open(out_meta_path, 'w') as fmeta:
             json.dump(updated_meta, fmeta, indent=2)
-        
+
         # Create and save labeled PNG
         image = cv2.imread(str(spectrogram_png))
         if image is not None:
@@ -334,7 +335,7 @@ def process_single_file(
                 cv2.putText(image, label, (x1, max(0, y1 - 5)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0,0,255), 1, cv2.LINE_AA)
             labeled_png = output_dir / f"{data_path.stem}_labeled.png"
             cv2.imwrite(str(labeled_png), image)
-        
+
         metrics['save_time'] = time.time() - save_start
         metrics['labeled_png_time'] = metrics['save_time']
         
@@ -437,18 +438,21 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-  # Process single file pair
-  python sign_to_anotations_predict.py --model best.pt --signal-data file.sigmf-data --signal-meta file.sigmf-meta --output predictions/
-  
-  # Auto-scan and process folder
+  # Process all files in a folder (most common usage)
   python sign_to_anotations_predict.py --model best.pt --input-folder data_dev/Drone_RF_Dataset_Basak/DJI_Inspire_2_RC --output predictions/
   
-  # Process mixed signals folder
-  python sign_to_anotations_predict.py --model best.pt --input-folder mixed_signals/ --output predictions/ --confidence 0.3
+  # Process first 5 files in folder
+  python sign_to_anotations_predict.py --model best.pt --input-folder mixed_signals/ --output predictions/ --max-files 5
+  
+  # Process with custom confidence and memory limit
+  python sign_to_anotations_predict.py --model best.pt --input-folder data_dev/RF_Control_Video_Signal_Recordings_Vuorenmaa --output predictions/ --confidence 0.3 --max-samples 10000000
+  
+  # Process single file pair (alternative mode)
+  python sign_to_anotations_predict.py --model best.pt --signal-data file.sigmf-data --signal-meta file.sigmf-meta --output predictions/
         """
     )
     parser.add_argument("--model", required=True, help="Path to YOLO model (.pt)")
-    parser.add_argument("--input-folder", help="Folder to scan for .sigmf-data/.sigmf-meta pairs")
+    parser.add_argument("--input-folder", help="Folder to scan for .sigmf-data/.sigmf-meta pairs (default mode)")
     parser.add_argument("--signal-data", help="Path to single .sigmf-data file (alternative to --input-folder)")
     parser.add_argument("--signal-meta", help="Path to single .sigmf-meta file (required with --signal-data)")
     parser.add_argument("--output", required=True, help="Output directory (creates 'model_annotations' subfolder)")
@@ -456,6 +460,7 @@ Examples:
     parser.add_argument("--nperseg", type=int, default=1024, help="Spectrogram nperseg (default: 1024)")
     parser.add_argument("--noverlap", type=int, default=512, help="Spectrogram noverlap (default: 512)")
     parser.add_argument("--max-samples", type=int, default=None, help="Maximum samples to process per file (prevents OOM, e.g., 10000000 for 10M samples)")
+    parser.add_argument("--max-files", type=int, default=None, help="Maximum number of files to process from folder (default: all files)")
     args = parser.parse_args()
     
     # Validate inputs
@@ -483,6 +488,8 @@ Examples:
     print(f"Confidence threshold: {args.confidence}")
     if args.max_samples:
         print(f"Max samples per file: {args.max_samples:,} (limits memory usage)")
+    if args.max_files:
+        print(f"Max files to process: {args.max_files}")
     if not PSUTIL_AVAILABLE:
         print("Warning: psutil not available - CPU/memory metrics disabled")
     print()
@@ -502,7 +509,14 @@ Examples:
             return
         print(f"Scanning folder: {folder}")
         file_pairs = find_sigmf_pairs(folder)
-        print(f"Found {len(file_pairs)} SigMF file pairs\n")
+        total_found = len(file_pairs)
+        
+        # Apply max-files limit if specified
+        if args.max_files and args.max_files < len(file_pairs):
+            file_pairs = file_pairs[:args.max_files]
+            print(f"Found {total_found} SigMF file pairs (limiting to first {args.max_files})\n")
+        else:
+            print(f"Found {len(file_pairs)} SigMF file pairs\n")
     else:
         data_path = Path(args.signal_data)
         meta_path = Path(args.signal_meta)
@@ -548,7 +562,8 @@ Examples:
                 'confidence': args.confidence,
                 'nperseg': args.nperseg,
                 'noverlap': args.noverlap,
-                'max_samples': args.max_samples
+                'max_samples': args.max_samples,
+                'max_files': args.max_files
             }
         }, f, indent=2)
     

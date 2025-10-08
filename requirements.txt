@@ -16,6 +16,7 @@ matplotlib
 torch
 torchvision
 ultralytics
+scikit-learn
 
 # GUI (for gui_annotator.py)
 PyQt5
