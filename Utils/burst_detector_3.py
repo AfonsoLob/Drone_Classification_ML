@@ -26,7 +26,7 @@ class Plugin:
     # Detection parameters
     threshold_dB: float = 12.0
     percentile: int = 15
-    label: str = "WiFi"
+    label: str = ""
     verbose: bool = False
     debug: bool = False
 

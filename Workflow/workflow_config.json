@@ -178,7 +178,7 @@
           "detector": "Utils/burst_detector_2.py",
           "args": {
             "threshold": 3,
-            "label": "SkyLink RC",
+            "label": "OcuSync VL",
             "min_bw": 15000000,
             "max_bw": 23000000,
             "min_len": 0.003,
@@ -310,17 +310,17 @@
     },
     {
       "name": "Parrot Anafi",
-      "paths": ["data_dev/Drone_RF_Dataset_Basak/11", "data_dev/Drone_RF_Dataset_Basak/12"],
+      "paths": ["data_dev/Drone_RF_Dataset_Basak/11", "data_dev/Drone_RF_Dataset_Basak/12", "data_dev/Drone_RF_Dataset_Basak/19"],
       "steps": [
         {
-          "detector": "Utils/burst_detector_2.py",
+          "detector": "Utils/burst_detector_3.py",
           "args": {
-            "threshold": 2,
+            "threshold": 18,
             "label": "WiFi",
             "min_bw": 12000000,
             "max_bw": 19000000,
-            "min_len": 0.00003,
-            "max_len": 0.01
+            "min_len": 0.0025,
+            "max_len": 0.03
           }
         }
       ]
@@ -337,23 +337,6 @@
             "min_bw": 1200000,
             "max_bw": 4000000,
             "min_len": 0.0003,
-            "max_len": 0.03
-          }
-        }
-      ]
-    },
-    { 
-      "name": "Dynamic Parrot Anafi",
-      "paths": ["data_dev/Drone_RF_Dataset_Basak/19"],
-      "steps": [
-        {
-          "detector": "Utils/burst_detector_2.py",
-          "args": {
-            "threshold": 4,
-            "label": "WiFi",
-            "min_bw": 12000000,
-            "max_bw": 20000000,
-            "min_len": 0.00003,
             "max_len": 0.03
           }
         }
