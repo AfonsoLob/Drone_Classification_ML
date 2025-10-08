@@ -231,7 +231,7 @@
             "threshold": 3,
             "label": "OcuSync VL",
             "min_bw": 15000000,
-            "max_bw": 19000000,
+            "max_bw": 23000000,
             "min_len": 0.0005,
             "max_len": 0.01
           }

@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """
-Random Spectrogram Merger
-Creates random combinations of signals with 0.1s segments and proper annotation filtering
+Spectrogram Merger
+Creates combinations of signals using the first 0.1s from each file with proper annotation filtering
 """
+
+# Right now, this script is used to create combinations of signals using the first 0.1s from each file with proper annotation filtering
 
 import os
 import random
@@ -85,9 +87,8 @@ def crop_random_segment(data: np.ndarray, fs: float, duration_s: float) -> tuple
         if segment_len <= 0 or len(data) <= segment_len:
             return data, 0
         
-        start = np.random.randint(0, len(data) - segment_len)
-        end = start + segment_len
-        return data[start:end], start
+        # Always take the first 0.1s
+        return data[:segment_len], 0
     except Exception:
         return data, 0
 
@@ -141,7 +142,7 @@ def filter_annotations_for_segment(
 
 def load_signal_with_crop(meta_path: str, crop_duration: float = 0.1):
     """
-    Load signal data and crop a random 0.1s segment with corresponding annotations.
+    Load signal data and crop the first 0.1s segment with corresponding annotations.
     Returns dict with cropped data, metadata, and filtered annotations.
     """
     try:
@@ -149,10 +150,25 @@ def load_signal_with_crop(meta_path: str, crop_duration: float = 0.1):
         smf = sigmf.sigmffile.fromfile(str(meta_path), skip_checksum=True)
         fs = smf.get_global_field(SigMFFile.SAMPLE_RATE_KEY)
         cf = smf.get_capture_info(0).get(SigMFFile.FREQUENCY_KEY, 0)
+        datatype = smf.get_global_field(SigMFFile.DATATYPE_KEY)
         data = smf.read_samples()
         
-        # Crop random segment
-        cropped_data, start_sample = crop_random_segment(data, fs, crop_duration)
+        # Convert integer types to float complex (normalize to -1 to +1 range)
+        if 'ci16' in datatype:
+            # 16-bit signed integer: range is -32768 to 32767
+            data = data.astype(np.complex64) / 32768.0
+        elif 'ci8' in datatype:
+            # 8-bit signed integer: range is -128 to 127
+            data = data.astype(np.complex64) / 128.0
+        elif 'cu8' in datatype:
+            # 8-bit unsigned integer: range is 0 to 255, center at 127.5
+            data = (data.astype(np.complex64) - 127.5) / 127.5
+        elif 'cf32' not in datatype and 'cf64' not in datatype:
+            # Unknown datatype, try to convert to complex64
+            data = data.astype(np.complex64)
+        
+        # Crop first segment (first 0.1s)
+        cropped_data, start_sample = crop_first_segment(data, fs, crop_duration)
         segment_length = len(cropped_data)
         
         # Filter and adjust annotations
@@ -169,10 +185,13 @@ def load_signal_with_crop(meta_path: str, crop_duration: float = 0.1):
             'file_path': str(meta_path),
             'drone_type': extract_drone_type_from_filename(str(meta_path)),
             'original_start_sample': start_sample,
-            'crop_duration': crop_duration
+            'crop_duration': crop_duration,
+            'datatype': datatype
         }
     except Exception as e:
+        import traceback
         print(f"Error loading {meta_path}: {e}")
+        print(traceback.format_exc())
         return None
 
 
@@ -184,11 +203,24 @@ def create_mixed_signal(signals):
     if not signals:
         return None, None, None, None
     
-    # Find maximum sample rate and frequency range
-    max_fs = max(s['fs'] for s in signals)
-    min_cf = min(s['cf'] - s['fs']/2 for s in signals)
-    max_cf = max(s['cf'] + s['fs']/2 for s in signals)
-    fc = (min_cf + max_cf) / 2
+    # Find the frequency range that covers ALL signals
+    # Each signal has a center frequency (cf) and bandwidth (fs)
+    min_freq_edge = min(s['cf'] - s['fs']/2 for s in signals)  # Lowest frequency
+    max_freq_edge = max(s['cf'] + s['fs']/2 for s in signals)  # Highest frequency
+    
+    # Calculate required bandwidth to cover all signals
+    required_bandwidth = max_freq_edge - min_freq_edge
+    
+    # The mixed signal's sample rate must be at least the required bandwidth
+    # Also take max of individual sample rates to preserve detail
+    max_individual_fs = max(s['fs'] for s in signals)
+    max_fs = max(required_bandwidth, max_individual_fs)
+    
+    # Center frequency is the middle of the frequency range
+    fc = (min_freq_edge + max_freq_edge) / 2
+    
+    print(f"  Frequency coverage: {min_freq_edge/1e9:.4f} - {max_freq_edge/1e9:.4f} GHz")
+    print(f"  Mixed signal: Fc={fc/1e9:.4f} GHz, Fs={max_fs/1e6:.2f} MHz")
     
     # Find maximum length after resampling
     max_length = max(int(len(s['data']) * max_fs / s['fs']) for s in signals)
@@ -198,6 +230,7 @@ def create_mixed_signal(signals):
     for signal in signals:
         data = signal['data']
         fs = signal['fs']
+        signal_cf = signal['cf']
         
         # Resample if necessary
         if fs != max_fs:
@@ -213,6 +246,17 @@ def create_mixed_signal(signals):
             data_resampled = data
         
         ratios.append(ratio)
+        
+        # Frequency shift to position signal correctly in mixed spectrum
+        # Signal is baseband (centered at 0), we need to shift it to its offset from mixed_cf
+        freq_offset = signal_cf - fc  # How far this signal is from the mixed center
+        
+        if abs(freq_offset) > 1e-6:  # Only shift if there's a meaningful offset
+            # Create time array for the resampled signal
+            t = np.arange(len(data_resampled)) / max_fs
+            # Frequency shift: multiply by e^(j*2*pi*f*t)
+            data_resampled = data_resampled * np.exp(1j * 2 * np.pi * freq_offset * t)
+            print(f"    Frequency shift: {freq_offset/1e6:.2f} MHz (cf {signal_cf/1e9:.4f} → mixed {fc/1e9:.4f} GHz)")
         
         # Add to mixed signal
         end_idx = min(len(data_resampled), max_length)
@@ -289,11 +333,21 @@ def save_mixed_metadata(signals, ratios, mixed_data, mixed_fs, mixed_cf, output_
                     if length <= 0:
                         continue
                 
+                # Get annotation frequency range
+                freq_lower = float(ann.get('core:freq_lower_edge', signal['cf'] - signal['fs']/2))
+                freq_upper = float(ann.get('core:freq_upper_edge', signal['cf'] + signal['fs']/2))
+                
+                # Verify annotation is within mixed signal's displayable bandwidth
+                mixed_freq_min = mixed_cf - mixed_fs/2
+                mixed_freq_max = mixed_cf + mixed_fs/2
+                
+                if freq_lower < mixed_freq_min or freq_upper > mixed_freq_max:
+                    print(f"    ⚠️  Warning: Annotation frequency {freq_lower/1e9:.4f}-{freq_upper/1e9:.4f} GHz "
+                          f"outside mixed signal range {mixed_freq_min/1e9:.4f}-{mixed_freq_max/1e9:.4f} GHz")
+                
                 sigmf_metadata['annotations'].append({
-                    "core:freq_lower_edge": ann.get('core:freq_lower_edge', 
-                                                    signal['cf'] - signal['fs']/2),
-                    "core:freq_upper_edge": ann.get('core:freq_upper_edge', 
-                                                   signal['cf'] + signal['fs']/2),
+                    "core:freq_lower_edge": freq_lower,
+                    "core:freq_upper_edge": freq_upper,
                     "core:generator": "sign_merging.py",
                     "core:label": ann.get('core:label', signal['drone_type']),
                     "core:sample_count": length,
@@ -377,7 +431,7 @@ def create_combination(signals_by_parent, parents, parent_weights, output_dir, c
 def main():
     """Main function"""
     print("=" * 60)
-    print("SIGNAL MERGER - Random 0.1s Segments")
+    print("SIGNAL MERGER - First 0.1s Segments")
     print("=" * 60)
     
     start_time = time.time()
