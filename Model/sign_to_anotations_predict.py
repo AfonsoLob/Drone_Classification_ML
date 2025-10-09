@@ -23,6 +23,13 @@ Usage examples:
     --confidence 0.3 \
     --max-samples 10000000
   
+  # Process very large files in 0.5s chunks to control memory usage
+  python sign_to_anotations_predict.py \
+    --model best.pt \
+    --input-folder data_dev/Drone_RF_Dataset_Basak/DJI_Inspire_2_RC \
+    --output predictions/ \
+    --chunk-duration 0.5
+  
   # Process single file pair (alternative mode)
   python sign_to_anotations_predict.py \
     --model best.pt \
@@ -44,7 +51,6 @@ from ultralytics import YOLO
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
-import scipy.signal as sps
 import cv2
 
 try:
@@ -57,6 +63,8 @@ except ImportError:
 # Avoid Qt plugin conflicts
 os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 os.environ['QT_PLUGIN_PATH'] = ''
+
+DEFAULT_AUTO_CHUNK_SAMPLES = 5_000_000  # fallback chunk size when auto-chunking large files
 
 
 def _read_sigmf_meta(meta_path: Path):
@@ -85,55 +93,180 @@ def _read_sigmf_data(data_path: Path, datatype: str, max_samples: int = None):
     return data
 
 
-def _generate_spectrogram(samples: np.ndarray, sample_rate: float,
-                          nperseg: int = 1024, noverlap: int = 512,
-                          out_png: Path | None = None):
-    # Use return_onesided=False for complex IQ data (RF signals)
-    f, t, Sxx = sps.spectrogram(samples, fs=sample_rate, nperseg=nperseg, noverlap=noverlap, 
-                                 mode='magnitude', return_onesided=False)
-    Sxx_db = 10.0 * np.log10(Sxx + 1e-12)
+def _bytes_per_sample(datatype: str) -> int:
+    """Return the byte width of a single complex sample for the given datatype."""
+    dt = datatype.lower()
+    if dt in ('cf32_le', 'cf32'):
+        return np.dtype(np.complex64).itemsize
+    if dt in ('ci16_le', 'ci16'):
+        return np.dtype(np.int16).itemsize * 2
+    return np.dtype(np.complex64).itemsize
 
-    fig, ax = plt.subplots(figsize=(12, 6))
-    im = ax.imshow(Sxx_db, aspect='auto', origin='upper', cmap='viridis')
-    ax.axis('off')
-    fig.tight_layout(pad=0)
+
+def _iterate_signal_chunks(
+    data_path: Path,
+    datatype: str,
+    chunk_samples: int | None,
+    max_samples: int | None
+):
+    """Yield (sample_offset, samples, load_time) tuples, chunking large files on demand."""
+    dt = datatype.lower()
+    if chunk_samples is None:
+        load_start = time.time()
+        samples = _read_sigmf_data(data_path, datatype, max_samples=max_samples)
+        load_time = time.time() - load_start
+        yield 0, samples, load_time
+        return
+
+    total_samples_read = 0
+    bytes_per_sample = _bytes_per_sample(datatype)
+
+    with open(data_path, 'rb') as f:
+        while True:
+            if max_samples is not None:
+                remaining = max_samples - total_samples_read
+                if remaining <= 0:
+                    break
+                requested_samples = min(chunk_samples, remaining)
+            else:
+                requested_samples = chunk_samples
+
+            if requested_samples <= 0:
+                break
+
+            read_start = time.time()
+            bytes_to_read = requested_samples * bytes_per_sample
+            raw = f.read(bytes_to_read)
+            load_time = time.time() - read_start
+
+            if not raw:
+                break
+
+            if dt in ('cf32_le', 'cf32'):
+                arr = np.frombuffer(raw, dtype=np.complex64)
+                samples = np.array(arr, copy=True)
+            elif dt in ('ci16_le', 'ci16'):
+                raw_i16 = np.frombuffer(raw, dtype=np.int16)
+                usable = (raw_i16.size // 2) * 2
+                if usable == 0:
+                    break
+                raw_i16 = raw_i16[:usable]
+                iq = raw_i16.reshape(-1, 2).astype(np.float32)
+                samples = (iq[:, 0] + 1j * iq[:, 1]) / 32768.0
+            else:
+                arr = np.frombuffer(raw, dtype=np.complex64)
+                samples = np.array(arr, copy=True)
+
+            if samples.size == 0:
+                break
+
+            actual_samples = int(samples.size)
+            yield total_samples_read, samples, load_time
+            total_samples_read += actual_samples
+
+            if max_samples is not None and total_samples_read >= max_samples:
+                break
+
+    return
+
+
+def _generate_spectrogram(
+    samples: np.ndarray,
+    sample_rate: float,
+    center_frequency: float,
+    nperseg: int = 1024,
+    noverlap: int = 0,
+    out_png: Path | None = None
+) -> Dict[str, np.ndarray | float | int | Tuple[float, float, float, float]]:
+    """Generate spectrogram image mirroring the ground truth plots."""
+    duration_s = len(samples) / sample_rate if sample_rate else 0.0
+
+    fig, ax = plt.subplots(ncols=1, nrows=1)
+    _, freqs_hz, time_bins, im = ax.specgram(
+        samples,
+        NFFT=nperseg,
+        Fs=sample_rate,
+        Fc=center_frequency,
+        noverlap=noverlap,
+        xextent=(0.0, max(0.0, duration_s)),
+        cmap="viridis",
+    )
+    ax.set_xlim(0, duration_s)
+    ax.set_axis_off()
+    fig.subplots_adjust(0, 0, 1, 1)
 
     if out_png is not None:
-        fig.savefig(out_png, dpi=150, bbox_inches='tight', pad_inches=0)
+        fig.savefig(out_png, dpi=150)
+
     fig.canvas.draw()
-    h_px = int(fig.bbox.bounds[3])
-    w_px = int(fig.bbox.bounds[2])
+    height_px, width_px = fig.canvas.get_width_height()
+    extent = (0.0, float(max(0.0, duration_s)),
+              float(center_frequency - sample_rate / 2.0),
+              float(center_frequency + sample_rate / 2.0))
     plt.close(fig)
 
     return {
-        'frequencies_hz': f,
-        'times_s': t,
-        'image_height_px': h_px,
-        'image_width_px': w_px
+        'freq_bins_hz': freqs_hz,
+        'time_bins_s': time_bins,
+        'extent': extent,  # (xmin, xmax, ymin, ymax) in seconds/Hz
+        'image_height_px': int(height_px),
+        'image_width_px': int(width_px),
+        'duration_s': duration_s
     }
 
 
-def _map_bbox_to_sigmf_edges(bbox, img_h: int, img_w: int, f: np.ndarray, t: np.ndarray, sample_rate: float):
+def _box_to_sigmf_annotation(
+    bbox,
+    img_h: int,
+    img_w: int,
+    num_rows: int,
+    num_cols: int,
+    chunk_samples: int,
+    sample_rate: float,
+    center_frequency: float
+) -> Tuple[int, int, float, float]:
+    """
+    Invert the ground-truth annotation_to_box calculations using the same discrete grid.
+    """
     x1, y1, x2, y2 = bbox
-    x1 = max(0, min(img_w - 1, x1)); x2 = max(0, min(img_w - 1, x2))
-    y1 = max(0, min(img_h - 1, y1)); y2 = max(0, min(img_h - 1, y2))
+    width_px = max(img_w, 1)
+    height_px = max(img_h, 1)
 
-    def y_to_f_hz(y):
-        idx = (y / max(img_h - 1, 1)) * (len(f) - 1)
-        return float(f[int(round(idx))])
+    # Normalized box coordinates in [0, 1]
+    x_center_norm = ((x1 + x2) / 2.0) / width_px
+    y_center_norm = ((y1 + y2) / 2.0) / height_px
+    width_norm = max((x2 - x1) / width_px, 1e-6)
+    height_norm = max((y2 - y1) / height_px, 1e-6)
 
-    def x_to_time_s(x):
-        idx = (x / max(img_w - 1, 1)) * (len(t) - 1)
-        return float(t[int(round(idx))])
+    num_cols = max(num_cols, 1)
+    num_rows = max(num_rows, 1)
 
-    f_lower = y_to_f_hz(min(y1, y2))
-    f_upper = y_to_f_hz(max(y1, y2))
+    # Map directly to sample domain using normalized x (no column quantization)
+    seg_len = int(max(1, chunk_samples))
+    local_start = np.clip(x_center_norm - width_norm / 2.0, 0.0, 1.0) * seg_len
+    local_end = np.clip(x_center_norm + width_norm / 2.0, 0.0, 1.0) * seg_len
+    sample_start = int(np.floor(local_start))
+    sample_end = int(np.ceil(local_end))
+    sample_end = max(sample_end, sample_start + 1)
+    sample_end = min(sample_end, seg_len)
+    sample_count = max(1, sample_end - sample_start)
 
-    t_start = x_to_time_s(min(x1, x2))
-    t_end = x_to_time_s(max(x1, x2))
+    # Recover spectrogram row indices
+    row_center = y_center_norm * num_rows
+    row_half = height_norm * num_rows / 2.0
+    row_top = np.clip(row_center - row_half, 0.0, float(num_rows))
+    row_bottom = np.clip(row_center + row_half, 0.0, float(num_rows))
 
-    sample_start = int(round(t_start * sample_rate))
-    sample_count = max(1, int(round((t_end - t_start) * sample_rate)))
+    # Convert rows back to frequency edges (mirror of ground truth)
+    freq_top = center_frequency + sample_rate / 2.0
+    freq_bottom = center_frequency - sample_rate / 2.0
+    freq_span = freq_top - freq_bottom
+
+    f_upper = freq_top - (row_top / num_rows) * freq_span
+    f_lower = freq_top - (row_bottom / num_rows) * freq_span
+
+    f_upper = float(np.clip(f_upper, freq_bottom, freq_top))
+    f_lower = float(np.clip(f_lower, freq_bottom, freq_top))
 
     return sample_start, sample_count, f_lower, f_upper
 
@@ -201,7 +334,10 @@ def process_single_file(
     confidence: float,
     nperseg: int,
     noverlap: int,
-    max_samples: int = None
+    max_samples: int = None,
+    chunk_samples: int | None = None,
+    chunk_duration: float | None = None,
+    auto_chunk_mb: float | None = 512.0
 ) -> Dict:
     """Process a single SigMF file pair and return metrics."""
     
@@ -211,6 +347,19 @@ def process_single_file(
         'num_detections': 0,
         'detections': []
     }
+
+    # Initialize aggregate timing counters for later accumulation
+    metrics['load_data_time'] = 0.0
+    metrics['spectrogram_time'] = 0.0
+    metrics['prediction_time'] = 0.0
+    metrics['annotation_creation_time'] = 0.0
+    metrics['save_time'] = 0.0
+    metrics['labeled_png_time'] = 0.0
+    metrics['num_samples'] = 0
+    metrics['signal_duration_s'] = 0.0
+    metrics['chunks_processed'] = 0
+    metrics['chunk_samples'] = None
+    metrics['chunk_duration_s'] = None
     
     overall_start = time.time()
     start_metrics = get_system_metrics()
@@ -230,61 +379,161 @@ def process_single_file(
         captures = meta.get('captures', [])
         datatype = g.get('core:datatype', 'cf32_le')
         sample_rate = float(g.get('core:sample_rate', 100000000.0))
-        center_freq = float(captures[0].get('core:frequency', 2440000000.0)) if captures else 2440000000.0
+        center_freq = float(captures[0].get('core:frequency', g.get('core:frequency', 0.0))) if captures else float(g.get('core:frequency', 0.0))
         metrics['load_meta_time'] = time.time() - load_start
+        bytes_per_sample = _bytes_per_sample(datatype)
+        estimated_total_samples = 0
+        if bytes_per_sample > 0:
+            estimated_total_samples = int(data_path.stat().st_size // bytes_per_sample)
+        metrics['estimated_total_samples'] = estimated_total_samples
 
-        # 2. Load signal data (with optional sample limit)
-        load_data_start = time.time()
-        samples = _read_sigmf_data(data_path, datatype, max_samples=max_samples)
-        if samples.size == 0:
-            print(f"  Empty signal file: {data_path.name}")
-            return metrics
-        metrics['load_data_time'] = time.time() - load_data_start
-        metrics['num_samples'] = len(samples)
-        metrics['signal_duration_s'] = len(samples) / sample_rate
-        
-        if max_samples and len(samples) == max_samples:
-            print(f"  Limiting to first {max_samples} samples ({len(samples)/sample_rate:.2f}s)")
-        
-        # 3. Generate spectrogram
-        spectrogram_start = time.time()
-        spectrogram_png = output_dir / f"{data_path.stem}_spectrogram.png"
-        spec_info = _generate_spectrogram(samples, sample_rate, nperseg=nperseg, noverlap=noverlap, out_png=spectrogram_png)
-        metrics['spectrogram_time'] = time.time() - spectrogram_start
-        metrics['spectrogram_size'] = (spec_info['image_width_px'], spec_info['image_height_px'])
-        
-        # 4. Run YOLO prediction
-        prediction_start = time.time()
-        detections = _predict_image(model, spectrogram_png, confidence)
-        metrics['prediction_time'] = time.time() - prediction_start
-        metrics['num_detections'] = len(detections)
-        
-        # 5. Create annotations
-        annotation_start = time.time()
-        img_h = spec_info['image_height_px']
-        img_w = spec_info['image_width_px']
-        f = spec_info['frequencies_hz']
-        t = spec_info['times_s']
+        # Determine chunking strategy
+        def _normalize_chunk(value: int | None) -> int | None:
+            if value is None:
+                return None
+            if value <= 0:
+                return None
+            return max(nperseg, int(value))
+
+        explicit_chunk = _normalize_chunk(chunk_samples)
+        duration_chunk = _normalize_chunk(int(chunk_duration * sample_rate)) if chunk_duration else None
+
+        final_chunk = None
+        chunk_reason = None
+        if explicit_chunk:
+            final_chunk = explicit_chunk
+            chunk_reason = "chunk-samples"
+        elif duration_chunk:
+            final_chunk = duration_chunk
+            chunk_reason = "chunk-duration"
+        elif auto_chunk_mb and auto_chunk_mb > 0 and file_size_mb >= auto_chunk_mb:
+            auto_candidate = _normalize_chunk(
+                min(DEFAULT_AUTO_CHUNK_SAMPLES, estimated_total_samples) if estimated_total_samples else DEFAULT_AUTO_CHUNK_SAMPLES
+            )
+            if auto_candidate and (estimated_total_samples == 0 or auto_candidate < estimated_total_samples):
+                final_chunk = auto_candidate
+                chunk_reason = f"auto>{auto_chunk_mb}MB"
+
+        if final_chunk and estimated_total_samples and final_chunk >= estimated_total_samples:
+            # Chunk size matches the file, so skip chunking to avoid redundant copies
+            final_chunk = None
+            chunk_reason = None
+
+        if final_chunk:
+            metrics['chunk_samples'] = final_chunk
+            metrics['chunk_duration_s'] = final_chunk / sample_rate if sample_rate else None
+            approx_seconds = metrics['chunk_duration_s'] or 0.0
+            print(f"  Chunked processing: {final_chunk:,} samples (~{approx_seconds:.3f}s) per chunk [{chunk_reason}]")
 
         sigmf_annotations = []
-        for d in detections:
-            sample_start, sample_count, f_lower, f_upper = _map_bbox_to_sigmf_edges(
-                d['bbox'], img_h, img_w, f, t, sample_rate
-            )
-            sigmf_annotations.append({
-                "core:freq_lower_edge": f_lower,
-                "core:freq_upper_edge": f_upper,
-                "core:generator": "yolo_detection",
-                "core:label": d['class_name'],
-                "core:sample_count": sample_count,
-                "core:sample_start": sample_start
-            })
-            metrics['detections'].append({
-                'class': d['class_name'],
-                'confidence': d['confidence']
-            })
 
-        # Update metadata
+        # Iterate over chunks (single chunk when final_chunk is None)
+        for chunk_idx, (chunk_offset, chunk_samples_arr, load_time) in enumerate(
+            _iterate_signal_chunks(data_path, datatype, final_chunk, max_samples),
+            start=1
+        ):
+            metrics['chunks_processed'] = chunk_idx
+            metrics['load_data_time'] += load_time
+
+            if chunk_samples_arr.size == 0:
+                continue
+
+            chunk_len_samples = int(chunk_samples_arr.shape[0])
+            chunk_label_base = data_path.stem
+            chunk_label = chunk_label_base if final_chunk is None else f"{chunk_label_base}_chunk{chunk_idx:04d}"
+
+            # Generate spectrogram for current chunk
+            spectrogram_png = output_dir / f"{chunk_label}_spectrogram.png"
+            spectrogram_start = time.time()
+            spec_info = _generate_spectrogram(
+                chunk_samples_arr,
+                sample_rate,
+                center_freq,
+                nperseg=nperseg,
+                noverlap=noverlap,
+                out_png=spectrogram_png
+            )
+            metrics['spectrogram_time'] += time.time() - spectrogram_start
+            metrics['spectrogram_size'] = (spec_info['image_width_px'], spec_info['image_height_px'])
+
+            # Run YOLO prediction on chunk spectrogram
+            prediction_start = time.time()
+            detections = _predict_image(model, spectrogram_png, confidence)
+            metrics['prediction_time'] += time.time() - prediction_start
+            metrics['num_detections'] += len(detections)
+
+            # Map detections back to signal domain
+            annotation_start = time.time()
+            # Use actual saved image dimensions for pixel→normalized mapping
+            tmp_img = cv2.imread(str(spectrogram_png))
+            if tmp_img is not None:
+                img_h, img_w = tmp_img.shape[:2]
+            else:
+                img_h = spec_info['image_height_px']
+                img_w = spec_info['image_width_px']
+            num_rows = len(spec_info['freq_bins_hz'])
+            num_cols = len(spec_info['time_bins_s'])
+
+            for d in detections:
+                sample_start, sample_count, f_lower, f_upper = _box_to_sigmf_annotation(
+                    d['bbox'], img_h, img_w, num_rows, num_cols, chunk_len_samples, sample_rate, center_freq
+                )
+                # Offset to global sample indices
+                global_start = sample_start + chunk_offset
+                # Clamp to file length to avoid tail overflow warnings
+                total_samples_file = metrics.get('estimated_total_samples') or estimated_total_samples
+                if total_samples_file:
+                    global_end = min(global_start + sample_count, int(total_samples_file))
+                    global_start = min(global_start, int(total_samples_file) - 1)
+                    sample_count = max(1, global_end - global_start)
+                sample_start = global_start
+                sigmf_annotations.append({
+                    "core:freq_lower_edge": f_lower,
+                    "core:freq_upper_edge": f_upper,
+                    "core:generator": "yolo_detection",
+                    "core:label": d['class_name'],
+                    "core:sample_count": sample_count,
+                    "core:sample_start": sample_start
+                })
+                metrics['detections'].append({
+                    'class': d['class_name'],
+                    'confidence': d['confidence']
+                })
+            metrics['annotation_creation_time'] += time.time() - annotation_start
+
+            # Save labeled spectrogram for chunk
+            save_start = time.time()
+            image = cv2.imread(str(spectrogram_png))
+            if image is not None:
+                for d in detections:
+                    x1, y1, x2, y2 = map(int, d['bbox'])
+                    cv2.rectangle(image, (x1, y1), (x2, y2), (0, 0, 255), 2)
+                    label = f"{d['class_name']} {d['confidence']:.2f}"
+                    cv2.putText(image, label, (x1, max(0, y1 - 5)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0,0,255), 1, cv2.LINE_AA)
+                labeled_png = output_dir / f"{chunk_label}_labeled.png"
+                cv2.imwrite(str(labeled_png), image)
+            metrics['save_time'] += time.time() - save_start
+
+            # Remove intermediate spectrogram to conserve disk space
+            if spectrogram_png.exists():
+                spectrogram_png.unlink()
+
+            # Update counters and release large arrays promptly
+            metrics['num_samples'] = max(metrics['num_samples'], chunk_offset + chunk_samples_arr.shape[0])
+            del chunk_samples_arr
+            image = None
+
+        if metrics['num_samples'] == 0:
+            print(f"  Empty signal file: {data_path.name}")
+            return metrics
+
+        metrics['signal_duration_s'] = metrics['num_samples'] / sample_rate if sample_rate else 0.0
+        metrics['labeled_png_time'] = metrics['save_time']
+
+        if max_samples and metrics['num_samples'] >= max_samples:
+            print(f"  Limiting to first {max_samples} samples ({metrics['signal_duration_s']:.2f}s)")
+        
+        # Update metadata with accumulated annotations
         updated_meta = dict(meta)
         out_global = updated_meta.get('global', {})
         out_global["core:author"] = out_global.get("core:author", "YOLO Prediction Pipeline")
@@ -311,51 +560,24 @@ def process_single_file(
         out_global["spar:algorithms"] = existing_algos
         updated_meta['global'] = out_global
         updated_meta['annotations'] = sigmf_annotations
-        metrics['annotation_creation_time'] = time.time() - annotation_start
-        
-        # 6. Save files
+
+        # Save data copy and updated metadata
         save_start = time.time()
-        
-        # Copy original data file
         out_data_path = output_dir / data_path.name
         shutil.copy2(data_path, out_data_path)
-        
-        # Save updated metadata
+
         out_meta_path = output_dir / meta_path.name
         with open(out_meta_path, 'w') as fmeta:
             json.dump(updated_meta, fmeta, indent=2)
 
-        # Create and save labeled PNG
-        image = cv2.imread(str(spectrogram_png))
-        if image is not None:
-            for d in detections:
-                x1, y1, x2, y2 = map(int, d['bbox'])
-                cv2.rectangle(image, (x1, y1), (x2, y2), (0, 0, 255), 2)
-                label = f"{d['class_name']} {d['confidence']:.2f}"
-                cv2.putText(image, label, (x1, max(0, y1 - 5)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0,0,255), 1, cv2.LINE_AA)
-            labeled_png = output_dir / f"{data_path.stem}_labeled.png"
-            cv2.imwrite(str(labeled_png), image)
-
-        metrics['save_time'] = time.time() - save_start
+        metrics['save_time'] += time.time() - save_start
         metrics['labeled_png_time'] = metrics['save_time']
-        
-        # Clean up intermediate spectrogram
-        if spectrogram_png.exists():
-            spectrogram_png.unlink()
-        
-        # Clean up large arrays from memory
-        del samples
-        if 'image' in locals():
-            del image
-        
+
         metrics['success'] = True
         
     except Exception as e:
         metrics['error'] = str(e)
         print(f"  Error processing {data_path.name}: {e}")
-        # Clean up on error
-        if 'samples' in locals():
-            del samples
     
     # Overall metrics
     metrics['total_time'] = time.time() - overall_start
@@ -458,8 +680,11 @@ Examples:
     parser.add_argument("--output", required=True, help="Output directory (creates 'model_annotations' subfolder)")
     parser.add_argument("--confidence", type=float, default=0.25, help="Confidence threshold (default: 0.25)")
     parser.add_argument("--nperseg", type=int, default=1024, help="Spectrogram nperseg (default: 1024)")
-    parser.add_argument("--noverlap", type=int, default=512, help="Spectrogram noverlap (default: 512)")
+    parser.add_argument("--noverlap", type=int, default=0, help="Spectrogram noverlap (default: 0, matches ground truth)")
     parser.add_argument("--max-samples", type=int, default=None, help="Maximum samples to process per file (prevents OOM, e.g., 10000000 for 10M samples)")
+    parser.add_argument("--chunk-samples", type=int, default=None, help="Process data in chunks of this many samples (limits memory usage)")
+    parser.add_argument("--chunk-duration", type=float, default=None, help="Process data in chunks of this duration in seconds (takes precedence over --chunk-samples)")
+    parser.add_argument("--auto-chunk-mb", type=float, default=512.0, help="Auto-enable chunking when file exceeds this size in MB (set to 0 to disable)")
     parser.add_argument("--max-files", type=int, default=None, help="Maximum number of files to process from folder (default: all files)")
     args = parser.parse_args()
     
@@ -469,6 +694,9 @@ Examples:
     
     if args.signal_data and not args.signal_meta:
         parser.error("--signal-meta is required when using --signal-data")
+
+    if args.noverlap >= args.nperseg:
+        parser.error("--noverlap must be smaller than --nperseg")
     
     model_path = Path(args.model)
     if not model_path.exists():
@@ -486,8 +714,15 @@ Examples:
     print(f"Model: {args.model}")
     print(f"Output: {output_dir}")
     print(f"Confidence threshold: {args.confidence}")
+    print(f"Spectrogram window: NFFT={args.nperseg}, noverlap={args.noverlap}")
     if args.max_samples:
         print(f"Max samples per file: {args.max_samples:,} (limits memory usage)")
+    if args.chunk_duration:
+        print(f"Chunk duration: {args.chunk_duration:.3f}s per spectrogram window")
+    elif args.chunk_samples:
+        print(f"Chunk size: {args.chunk_samples:,} samples per spectrogram window")
+    if args.auto_chunk_mb and args.auto_chunk_mb > 0:
+        print(f"Auto chunk threshold: {args.auto_chunk_mb:.0f} MB (default chunk ≈ {DEFAULT_AUTO_CHUNK_SAMPLES:,} samples when triggered)")
     if args.max_files:
         print(f"Max files to process: {args.max_files}")
     if not PSUTIL_AVAILABLE:
@@ -537,7 +772,10 @@ Examples:
         metrics = process_single_file(
             model, data_path, meta_path, output_dir,
             args.confidence, args.nperseg, args.noverlap,
-            max_samples=args.max_samples
+            max_samples=args.max_samples,
+            chunk_samples=args.chunk_samples,
+            chunk_duration=args.chunk_duration,
+            auto_chunk_mb=args.auto_chunk_mb
         )
         all_metrics.append(metrics)
         
@@ -563,6 +801,9 @@ Examples:
                 'nperseg': args.nperseg,
                 'noverlap': args.noverlap,
                 'max_samples': args.max_samples,
+                'chunk_samples': args.chunk_samples,
+                'chunk_duration': args.chunk_duration,
+                'auto_chunk_mb': args.auto_chunk_mb,
                 'max_files': args.max_files
             }
         }, f, indent=2)
@@ -576,5 +817,3 @@ Examples:
 
 if __name__ == "__main__":
     main()
-
-
