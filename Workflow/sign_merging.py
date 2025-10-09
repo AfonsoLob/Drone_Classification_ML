@@ -486,7 +486,7 @@ def main():
         Path("./data_dev/Drone_RF_Dataset_Basak"),
     ]
     output_dir = Path("./random_combinations")
-    num_combinations = 5  # Test with just 5 combinations first
+    num_combinations = 500  # Test with just 5 combinations first
 
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -527,7 +527,7 @@ def main():
         print(f"  {parent_name}: weight={weight}")
     
     for i in range(num_combinations):
-        combo_id = i + 1701
+        combo_id = i + 2301
         
         # Determine number of signals (3-2-1 pattern)
         pattern_pos = i % 6

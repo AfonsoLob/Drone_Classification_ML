@@ -42,7 +42,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--base-dir",
         type=Path,
-        default=Path("outputs/merge"),
+        default=Path("random_combinations_groundtruth"),
         help="Directory containing images/ and labels/ folders.",
     )
     parser.add_argument(
@@ -76,7 +76,7 @@ def parse_args() -> argparse.Namespace:
         help="Ultralytics model checkpoint to fine-tune.",
     )
     parser.add_argument("--epochs", type=int, default=100, help="Training epochs.")
-    parser.add_argument("--batch-size", type=int, default=16, help="Training batch size.")
+    parser.add_argument("--batch-size", type=int, default=8, help="Training batch size.")
     parser.add_argument("--imgsz", type=int, default=640, help="Training image size.")
     parser.add_argument("--workers", type=int, default=4, help="DataLoader worker count.")
     parser.add_argument(
