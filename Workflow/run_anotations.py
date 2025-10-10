@@ -203,58 +203,11 @@ def run_tasks(input_path: str, config_path: Path, dry_run: bool) -> None:
         "script_performance": script_performance
     }
 
-
-def run_ground_truth(args) -> dict:
-    """Run ground truth generation and return timing metrics."""
-    script = SCRIPT_DIR / "sigmf_groundtruth_dataset.py"
-    cmd = [PYTHON, str(script)]
-    cmd.extend(args.dataset)
-    cmd.extend(["--output", args.output])
-    if args.class_file:
-        cmd.extend(["--class-file", args.class_file])
-    if args.window is not None:
-        cmd.extend(["--window", str(args.window)])
-    if args.step is not None:
-        cmd.extend(["--step", str(args.step)])
-    if args.rbw is not None:
-        cmd.extend(["--rbw", str(args.rbw)])
-    if args.navg is not None:
-        cmd.extend(["--navg", str(args.navg)])
-    if args.avg_kernel is not None:
-        cmd.extend(["--avg-kernel", args.avg_kernel])
-    if args.dynamic_range is not None:
-        cmd.extend(["--dynamic-range", str(args.dynamic_range)])
-    if args.dry_run:
-        print("[DRY-RUN]", " ".join(cmd))
-        return {"script": "sigmf_groundtruth_dataset.py", "duration": 0.0, "datasets": len(args.dataset)}
-    
-    print("\n=== Generating ground truth ===")
-    print("Running:", " ".join(cmd))
-    start_time = time.time()
-    result = subprocess.run(cmd, check=True)
-    duration = time.time() - start_time
-    
-    return {
-        "script": "sigmf_groundtruth_dataset.py",
-        "duration": duration,
-        "datasets": len(args.dataset),
-        "command": " ".join(cmd)
-    }
-
-
 def parse_args():
     parser = argparse.ArgumentParser(description="Automate burst detection and labeling workflow")
     parser.add_argument("--config", default=str(SCRIPT_DIR / "workflow_config.json"), help="Path to JSON workflow config")
     parser.add_argument("--dry-run", action="store_true", help="Print commands without executing")
-    parser.add_argument("--dataset", default=[""], nargs="+", help="Optional dataset paths to pass to ground-truth exporter")
-    parser.add_argument("--output", help="Output directory for ground truth")
-    parser.add_argument("--class-file", help="Class list file for ground truth exporter")
-    parser.add_argument("--window", type=float, default=0.0, help="Window length (s) for ground truth exporter")
-    parser.add_argument("--step", type=float, default=0.0, help="Step (s) for ground truth exporter")
-    parser.add_argument("--rbw", type=float, help="RBW for ground truth exporter")
-    parser.add_argument("--navg", type=int, help="Number of averaging passes")
-    parser.add_argument("--avg-kernel", help="Averaging kernel as 'time,freq'")
-    parser.add_argument("--dynamic-range", type=float, help="Dynamic range in dB")
+    parser.add_argument("--dataset", default=[""], nargs="+", help="Optional path to select specific dataset for processing")
     return parser.parse_args()
 
 
@@ -263,28 +216,19 @@ def main():
     config_path = Path(args.config)
     if not config_path.exists():
         raise FileNotFoundError(config_path)
+    
     # Run annotation tasks with timing
     print("=== Starting Annotation Workflow ===")
     task_metrics = run_tasks(args.dataset[0], config_path, dry_run=args.dry_run)
-
-    ground_truth_metrics = None
-    if args.dataset and args.output:
-        print("\n=== Starting Ground Truth Generation ===")
-        ground_truth_metrics = run_ground_truth(args)
-    
-    # Calculate total workflow time
-    total_workflow_time = task_metrics["total_time"]
-    if ground_truth_metrics:
-        total_workflow_time += ground_truth_metrics["duration"]
     
     # Save comprehensive metrics
-    output_dir = Path(args.output) if args.output else Path("outputs/workflow_metrics")
+    output_dir = Path("outputs/workflow_metrics")
     output_dir.mkdir(parents=True, exist_ok=True)
     metrics_file = output_dir / "workflow_metrics.txt"
     
     with open(metrics_file, 'w') as f:
         f.write("=== Annotation Workflow Processing Metrics ===\n\n")
-        f.write(f"Total workflow time: {total_workflow_time:.2f} seconds\n")
+        f.write(f"Total workflow time: {task_metrics["total_time"]:.2f} seconds\n")
         f.write(f"Total tasks processed: {task_metrics['total_tasks']}\n")
         f.write(f"Total steps executed: {task_metrics['total_steps']}\n")
         f.write(f"Total targets processed: {task_metrics['total_targets']}\n\n")
@@ -313,26 +257,17 @@ def main():
             f.write(f"  Steps:\n")
             for step in task["step_metrics"]:
                 f.write(f"    {step['step_index']}. {step['script']}: {step['step_duration']:.2f}s ({step['targets']} targets)\n")
-        
-        if ground_truth_metrics:
-            f.write(f"\n=== Ground Truth Generation ===\n")
-            f.write(f"Script: {ground_truth_metrics['script']}\n")
-            f.write(f"Duration: {ground_truth_metrics['duration']:.2f}s\n")
-            f.write(f"Datasets: {ground_truth_metrics['datasets']}\n")
-            f.write(f"Command: {ground_truth_metrics['command']}\n")
+
     
     # Print summary
     print(f"\n=== Workflow Complete ===")
-    print(f"Total workflow time: {total_workflow_time:.2f}s")
+    print(f"Total workflow time: {task_metrics["total_time"]:.2f}s")
     print(f"Tasks processed: {task_metrics['total_tasks']}")
     print(f"Steps executed: {task_metrics['total_steps']}")
     print(f"Targets processed: {task_metrics['total_targets']}")
     print(f"Average time per task: {task_metrics['avg_task_time']:.2f}s")
     print(f"Average time per step: {task_metrics['avg_step_time']:.2f}s")
-    
-    if ground_truth_metrics:
-        print(f"Ground truth generation: {ground_truth_metrics['duration']:.2f}s")
-    
+        
     print(f"Metrics saved to: {metrics_file}")
     
     # Print script performance summary
