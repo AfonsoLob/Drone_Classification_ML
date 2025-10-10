@@ -6,6 +6,10 @@ Improve thresholds and detections for WiFi protocol
 Create an easy to see confusion matrix with only active classes
 - Add script to compare multiple checkpoints side-by-side (mAP, confusion)
 
+## GUI
+- Remove unused flags/args
+- Improve UI design
+
 ## Others
 - Remove unused files
 - Add CLI entrypoints for GUI model predictions (document usage)
