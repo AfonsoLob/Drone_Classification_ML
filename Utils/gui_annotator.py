@@ -94,7 +94,7 @@ class AnnotatorApp(tk.Tk):
         self.title("SigMF Annotator")
         self.state = AppState()
         self.class_choices = self._load_class_choices()
-        self.start_time_var = tk.StringVar(value=f"{start:.6f}")
+        self.start_time_var = tk.StringVar(value=f"{start:.1f}")
         self._build_ui()
         self.update_navigation_buttons()
         self.STARTING_SECOND = start
@@ -164,7 +164,7 @@ class AnnotatorApp(tk.Tk):
         time_frame = tk.LabelFrame(control_panel, text="Time Window", font=("Arial", 9, "bold"), padx=5, pady=3)
         time_frame.grid(row=0, column=3, padx=(0, 15), sticky="w")
         tk.Label(time_frame, text="Start (s):").grid(row=0, column=0, sticky="w", padx=(0, 2))
-        self.start_entry = tk.Entry(time_frame, textvariable=self.start_time_var, width=8)
+        self.start_entry = tk.Entry(time_frame, textvariable=self.start_time_var, width=5)
         self.start_entry.grid(row=0, column=1, padx=(0, 8))
         tk.Button(time_frame, text="Apply", command=self.apply_start_time, width=6).grid(row=0, column=2, padx=(0, 2))
 
@@ -545,6 +545,8 @@ class AnnotatorApp(tk.Tk):
         for an in meta._metadata.get(SigMFFile.ANNOTATION_KEY, []):
             start_sec = an.get(SigMFFile.START_INDEX_KEY, 0) / fs
             length_sec = an.get(SigMFFile.LENGTH_INDEX_KEY, 0) / fs
+            if start_sec < self.state.actual_time_start or start_sec > self.state.actual_time_end:
+                continue
             rect = Rectangle(
                 start_time=start_sec,
                 duration=length_sec,
