@@ -319,8 +319,7 @@
             "label": "WiFi",
             "min_bw": 12000000,
             "max_bw": 19000000,
-            "min_len": 0.0025,
-            "max_len": 0.03
+            "min_len": 0.0025
           }
         }
       ]
