@@ -1,4 +1,4 @@
-# NATO Ctrl-Flight
+# Drone Classification ML
 
 Comprehensive toolkit for RF-based drone detection, blending offline annotation, YOLO training, and a real-time Kafka-driven inference pipeline. The repository bundles signal-preparation scripts, burst detectors, an annotation GUI, and reproducible model evaluation utilities so that datasets and models can be curated end-to-end.
 
