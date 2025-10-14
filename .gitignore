@@ -45,5 +45,8 @@ day1_sensor4/
 outputs/
 random_combinations/
 
+# Machine Learning Model logs
+runs/
+
 # Folder for tuning
 test/
