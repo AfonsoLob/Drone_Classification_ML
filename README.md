@@ -152,3 +152,10 @@ Creates train/val/test splits, writes `dataset.yaml`, and launches Ultralytics t
 - Use `--freq_closing` and `--bridge_gap` flags in `burst_detector_3` to control how aggressively WiFi peaks are merged.
 - Keep `runs/` tidy by leveraging `--project` and `--name` flags in YOLO commands.
 - `.env` variables configure Kafka brokers and WebSocket endpoints for the streaming stack.
+
+## Authors
+| Name | GitHub |
+|------|--------|
+| Afonso Baixo | [![GitHub](https://img.shields.io/badge/@AfonsoLob-black?logo=github)](https://github.com/AfonsoLob) |
+| Gabriel Santos | [![GitHub](https://img.shields.io/badge/@GCapaross-black?logo=github)](https://github.com/GCapaross) |
+| Henrique Freitas | [![GitHub](https://img.shields.io/badge/@HenriqueFreitas07-black?logo=github)](https://github.com/HenriqueFreitas07) |
