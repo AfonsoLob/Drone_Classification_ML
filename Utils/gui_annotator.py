@@ -107,88 +107,85 @@ class AnnotatorApp(tk.Tk):
         self.rowconfigure(1, weight=1)  # Spectrogram area gets the space
 
         # Top control panel - organized in sections
-        control_panel = tk.Frame(self, padx=15, pady=8, bg="#f0f0f0", relief="raised", bd=1)
-        control_panel.grid(row=0, column=0, sticky="ew", padx=5, pady=5)
-        
-        # Configure columns for better spacing
-        for i in range(20):
-            control_panel.columnconfigure(i, weight=0)
+        panel_bg = "#f4f6f8"
+        control_panel = tk.Frame(self, padx=16, pady=12, bg=panel_bg, relief="groove", bd=1)
+        control_panel.grid(row=0, column=0, sticky="ew", padx=12, pady=10)
+        control_panel.grid_columnconfigure(0, weight=0)
+        control_panel.grid_columnconfigure(1, weight=1)
+        control_panel.grid_columnconfigure(2, weight=1)
+        control_panel.grid_columnconfigure(3, weight=0)
 
         # Section 1: File operations
-        file_frame = tk.LabelFrame(control_panel, text="File", font=("Arial", 9, "bold"), padx=5, pady=3)
-        file_frame.grid(row=0, column=0, padx=(0, 15), sticky="w")
-        tk.Button(file_frame, text="Load .sigmf-meta", command=self.load_file, width=12).pack(pady=(0, 3))
-        self.prev_button = tk.Button(file_frame, text="Previous", command=self.load_previous_file, width=12)
-        self.prev_button.pack(pady=(0, 3))
-        self.next_button = tk.Button(file_frame, text="Next", command=self.load_next_file, width=12)
-        self.next_button.pack(pady=(0, 3))
+        file_frame = tk.LabelFrame(control_panel, text="File", font=("Arial", 10, "bold"), padx=10, pady=8, bg=panel_bg)
+        file_frame.grid(row=0, column=0, rowspan=2, padx=(0, 18), sticky="n")
+        file_frame.configure(labelanchor="n")
+
+        self._create_button(file_frame, "Load .sigmf-meta", self.load_file).pack(fill="x", pady=(0, 6))
+        self.prev_button = self._create_button(file_frame, "Previous", self.load_previous_file, state=tk.DISABLED)
+        self.prev_button.pack(fill="x", pady=3)
+        self.next_button = self._create_button(file_frame, "Next", self.load_next_file, state=tk.DISABLED)
+        self.next_button.pack(fill="x", pady=3)
 
         # File name display
-        self.file_label = tk.Label(file_frame, text="No file loaded", font=("Arial", 8), fg="gray", wraplength=120)
-        self.file_label.pack()
+        self.file_label = tk.Label(file_frame, text="No file loaded", font=("Arial", 8), fg="#6b7280", bg=panel_bg, wraplength=150, justify="center")
+        self.file_label.pack(pady=(8, 0))
 
         # Section 2: Detector selection
-        detector_frame = tk.LabelFrame(control_panel, text="Detector", font=("Arial", 9, "bold"), padx=5, pady=3)
-        detector_frame.grid(row=0, column=1, padx=(0, 15), sticky="w")
+        detector_frame = tk.LabelFrame(control_panel, text="Detector", font=("Arial", 10, "bold"), padx=10, pady=8, bg=panel_bg)
+        detector_frame.grid(row=0, column=1, padx=(0, 18), sticky="new")
         self.detector_var = tk.StringVar(value=list(DETECTORS.keys())[0])
         detector_menu = tk.OptionMenu(detector_frame, self.detector_var, *DETECTORS.keys())
-        detector_menu.config(width=15)
-        detector_menu.pack()
+        detector_menu.config(width=22)
+        detector_menu.pack(fill="x")
 
+        # Section 2b: Time window controls
+        time_frame = tk.LabelFrame(control_panel, text="Time Window", font=("Arial", 10, "bold"), padx=10, pady=8, bg=panel_bg)
+        time_frame.grid(row=1, column=1, padx=(0, 18), sticky="nw")
+        tk.Label(time_frame, text="Start (s):", bg=panel_bg).grid(row=0, column=0, sticky="w")
+        self.start_entry = tk.Entry(time_frame, textvariable=self.start_time_var, width=14, relief="solid", bd=1)
+        self.start_entry.grid(row=0, column=1, padx=(6, 0), sticky="ew")
+        self._create_button(time_frame, "Apply", self.apply_start_time, width=14).grid(row=1, column=0, columnspan=2, pady=(8, 0))
+        time_frame.grid_columnconfigure(1, weight=1)
+        
         # Section 3: Parameters
-        params_frame = tk.LabelFrame(control_panel, text="Parameters", font=("Arial", 9, "bold"), padx=5, pady=3)
-        params_frame.grid(row=0, column=2, padx=(0, 15), sticky="w")
-        
-        # Create a grid within the parameters frame
-        tk.Label(params_frame, text="Threshold:").grid(row=0, column=0, sticky="w", padx=(0, 2))
-        self.threshold_var = tk.StringVar(value="20")
-        tk.Entry(params_frame, textvariable=self.threshold_var, width=6).grid(row=0, column=1, padx=(0, 8))
-        
-        tk.Label(params_frame, text="Min BW:").grid(row=0, column=2, sticky="w", padx=(0, 2))
-        self.min_bw_var = tk.StringVar(value="")
-        tk.Entry(params_frame, textvariable=self.min_bw_var, width=6).grid(row=0, column=3, padx=(0, 8))
-        
-        tk.Label(params_frame, text="Max BW:").grid(row=1, column=0, sticky="w", padx=(0, 2))
-        self.max_bw_var = tk.StringVar(value="")
-        tk.Entry(params_frame, textvariable=self.max_bw_var, width=6).grid(row=1, column=1, padx=(0, 8))
-        
-        tk.Label(params_frame, text="Min Len:").grid(row=1, column=2, sticky="w", padx=(0, 2))
-        self.min_len_var = tk.StringVar(value="")
-        tk.Entry(params_frame, textvariable=self.min_len_var, width=6).grid(row=1, column=3, padx=(0, 8))
-        
-        tk.Label(params_frame, text="Max Len:").grid(row=2, column=0, sticky="w", padx=(0, 2))
-        self.max_len_var = tk.StringVar(value="")
-        tk.Entry(params_frame, textvariable=self.max_len_var, width=6).grid(row=2, column=1, padx=(0, 8))
-
-        # Section 3b: Time window controls
-        time_frame = tk.LabelFrame(control_panel, text="Time Window", font=("Arial", 9, "bold"), padx=5, pady=3)
-        time_frame.grid(row=0, column=3, padx=(0, 15), sticky="w")
-        tk.Label(time_frame, text="Start (s):").grid(row=0, column=0, sticky="w", padx=(0, 2))
-        self.start_entry = tk.Entry(time_frame, textvariable=self.start_time_var, width=5)
-        self.start_entry.grid(row=0, column=1, padx=(0, 8))
-        tk.Button(time_frame, text="Apply", command=self.apply_start_time, width=6).grid(row=0, column=2, padx=(0, 2))
+        params_frame = tk.LabelFrame(control_panel, text="Parameters", font=("Arial", 10, "bold"), padx=12, pady=10, bg=panel_bg)
+        params_frame.grid(row=0, column=2, rowspan=2, padx=(0, 18), sticky="nsew")
+        param_fields = [
+            ("Threshold", "threshold_var", "20"),
+            ("Min BW", "min_bw_var", ""),
+            ("Max BW", "max_bw_var", ""),
+            ("Min Len", "min_len_var", ""),
+            ("Max Len", "max_len_var", ""),
+        ]
+        for row_idx, (label, attr, default) in enumerate(param_fields):
+            tk.Label(params_frame, text=f"{label}:", anchor="w", bg=panel_bg).grid(row=row_idx, column=0, sticky="w", pady=4)
+            var = tk.StringVar(value=default)
+            entry = tk.Entry(params_frame, textvariable=var, width=14, relief="solid", bd=1)
+            entry.grid(row=row_idx, column=1, sticky="ew", pady=4)
+            setattr(self, attr, var)
+        params_frame.grid_columnconfigure(1, weight=1)
 
         # Section 4: Actions
-        actions_frame = tk.LabelFrame(control_panel, text="Actions", font=("Arial", 9, "bold"), padx=5, pady=3)
-        actions_frame.grid(row=0, column=4, padx=(0, 15), sticky="w")
+        actions_frame = tk.LabelFrame(control_panel, text="Actions", font=("Arial", 10, "bold"), padx=12, pady=12, bg=panel_bg)
+        actions_frame.grid(row=0, column=3, rowspan=2, sticky="n")
         
-        tk.Button(actions_frame, text="Run Detector", command=self.run_detector, width=12, bg="#4CAF50", fg="white").pack(pady=2)
-        tk.Button(actions_frame, text="Save Params", command=self.save_parameters, width=12, bg="#795548", fg="white").pack(pady=2)
-        tk.Button(actions_frame, text="Clear All", command=self.clear_all, width=12, bg="#f44336", fg="white").pack(pady=2)
-        tk.Button(actions_frame, text="Save Labels", command=self.save_labels, width=12, bg="#2196F3", fg="white").pack(pady=2)
+        self._create_button(actions_frame, "Run Detector", self.run_detector, bg="#2f855a").pack(fill="x", pady=3)
+        self._create_button(actions_frame, "Save Params", self.save_parameters, bg="#2b6cb0").pack(fill="x", pady=3)
+        self._create_button(actions_frame, "Clear All", self.clear_all, bg="#c53030").pack(fill="x", pady=3)
+        self._create_button(actions_frame, "Save Labels", self.save_labels, bg="#6b46c1").pack(fill="x", pady=3)
 
         # Section 5: Annotation controls
-        annot_frame = tk.LabelFrame(control_panel, text="Annotation", font=("Arial", 9, "bold"), padx=5, pady=3)
-        annot_frame.grid(row=0, column=5, padx=(0, 15), sticky="w")
+        annot_frame = tk.LabelFrame(control_panel, text="Annotation", font=("Arial", 10, "bold"), padx=12, pady=12, bg=panel_bg)
+        annot_frame.grid(row=0, column=4, rowspan=2, padx=(0, 6), sticky="n")
         
-        tk.Label(annot_frame, text="Class:").pack(anchor="w")
+        tk.Label(annot_frame, text="Class:", bg=panel_bg).pack(anchor="w")
         self.label_var = tk.StringVar(value="")
         label_menu = tk.OptionMenu(annot_frame, self.label_var, "", *self.class_choices)
-        label_menu.config(width=12)
-        label_menu.pack(pady=(0, 5))
+        label_menu.config(width=18)
+        label_menu.pack(fill="x", pady=(6, 10))
         
-        tk.Button(annot_frame, text="Set Class", command=self.apply_label_to_selected, width=12, bg="#FF9800", fg="white").pack(pady=1)
-        tk.Button(annot_frame, text="Delete Selected", command=self.delete_selected, width=12, bg="#9C27B0", fg="white").pack(pady=1)
+        self._create_button(annot_frame, "Set Class", self.apply_label_to_selected, bg="#d97706").pack(fill="x", pady=3)
+        self._create_button(annot_frame, "Delete Selected", self.delete_selected, bg="#97266d").pack(fill="x", pady=3)
 
         # Main content area
         content = tk.Frame(self, padx=10, pady=10)
@@ -241,7 +238,7 @@ class AnnotatorApp(tk.Tk):
                 raise ValueError
         except ValueError:
             messagebox.showerror("Invalid Input", "Start time must be a non-negative number.")
-            self.start_time_var.set(f"{self.STARTING_SECOND:.6f}")
+            self.start_time_var.set(f"{self.STARTING_SECOND:.1f}")
             return
 
         self.STARTING_SECOND = start_val
@@ -294,7 +291,7 @@ class AnnotatorApp(tk.Tk):
         # Update file name display
         file_name = path.name
         self.file_label.config(text=file_name, fg="black")
-        self.start_time_var.set(f"{self.STARTING_SECOND:.6f}")
+        self.start_time_var.set(f"{self.STARTING_SECOND:.1f}")
 
         meta = sigmf.sigmffile.fromfile(str(path), skip_checksum=True)
         fs = meta.get_global_field(SigMFFile.SAMPLE_RATE_KEY)
@@ -793,6 +790,25 @@ class AnnotatorApp(tk.Tk):
                         tags="rect",
                     )
         self.update_rect_list()
+
+    def _create_button(self, parent: tk.Widget, text: str, command, *, bg: str = "#2563eb", fg: str = "white", width: int = 18, state: str = tk.NORMAL) -> tk.Button:
+        button = tk.Button(
+            parent,
+            text=text,
+            command=command,
+            width=width,
+            bg=bg,
+            fg=fg,
+            activebackground=bg,
+            activeforeground=fg,
+            relief="flat",
+            bd=0,
+            pady=6,
+            font=("Arial", 9, "bold"),
+        )
+        button.configure(cursor="hand2")
+        button["state"] = state
+        return button
 
     def _selected_indices(self) -> List[int]:
         return [int(i) for i in self.rect_list.curselection()]
