@@ -1,4 +1,20 @@
-# Drone Classification ML
+# RF Drone Detection & Classification
+
+RF drone detection & classification from radio signals (spectrograms + YOLO), NATO VIP Day Hackathon 2025, 3rd place.
+
+**Team:** [Afonso Baixo](https://github.com/AfonsoLob), [Gabriel Santos](https://github.com/GCapaross), [Henrique Freitas](https://github.com/HenriqueFreitas07) · **Original repo:** [HenriqueFreitas07/Drone_Classification_ML](https://github.com/HenriqueFreitas07/Drone_Classification_ML)
+
+## My part
+
+I built the spectrogram annotation GUI, including a magnitude plot that shows the signal behind the spectrogram, and worked on Wi-Fi detection (Parrot's Wi-Fi protocol): a burst-detection setup that bridges the gaps between magnitude spikes, which took Wi-Fi from zero detections to a detectable class. I also worked on training the YOLO models.
+
+![Annotation GUI with three Wi-Fi bursts boxed on the spectrogram and the magnitude plot below](docs/images/gui.png)
+
+*Annotation GUI: Burst Detector 3 finding Wi-Fi bursts on the spectrogram, with the magnitude plot below.*
+
+---
+
+## Drone Classification ML
 
 Comprehensive toolkit for RF-based drone detection, blending offline annotation, YOLO training, and a real-time Kafka-driven inference pipeline. The repository bundles signal-preparation scripts, burst detectors, an annotation GUI, and reproducible model evaluation utilities so that datasets and models can be curated end-to-end.
 
@@ -94,10 +110,9 @@ python Workflow/run_anotations.py
 Optional flags (defaults):
 - `--config PATH` (`Workflow/workflow_config.json`)
 - `--dataset DIR` (limits processing to a subset)
-- `--output DIR` (writes metrics to `outputs/workflow_metrics`)
 - `--dry-run` (print commands without executing)
 
-`run_anotations.py` walks every task, executes burst detectors, and records timing metrics.
+`run_anotations.py` walks every task, executes burst detectors, and writes timing metrics to `outputs/workflow_metrics/workflow_metrics.txt` (fixed location).
 
 ### Generate Ground-Truth YOLO Labels
 With annotations in place, convert SigMF metadata into YOLO label files:
@@ -145,11 +160,12 @@ Creates train/val/test splits, writes `dataset.yaml`, and launches Ultralytics t
 ## Utilities & Scripts
 - `Workflow/sign_merging.py` – sample-rate aware mixing with SigMF metadata preservation.
 - `Utils/gui_annotator.py` – now stores waveform preview plus time filtering and YOLO prediction integration.
-- `Utils/burst_detector_3.py` – WiFi-focused detector with morphology tuning and gap-bridging logic (`--freq_closing`, `--bridge_gap`).
+- `Utils/burst_detector_3.py` – WiFi-focused detector that pads each detection in time and merges the ones that then meet, so a run of separate magnitude spikes becomes one burst.
 
 ## Tips
 - Detectors output SigMF annotations directly; reload the GUI to see auto-labels.
-- Use `--freq_closing` and `--bridge_gap` flags in `burst_detector_3` to control how aggressively WiFi peaks are merged.
+- In `burst_detector_3`, the time gap it can bridge is set by a fixed padding factor in the code (`flow_margin_pixels`), and scales with sample rate / `--rbw`². At 125 MS/s and the default `--rbw` (200 kHz), each detection is padded by about 0.55 ms per side, so gaps of roughly 1.1 ms are bridged. A lower `--rbw` bridges longer gaps.
+- `--freq_closing` fills gaps across frequency, and `--time_closing` only fills very short time gaps (a few µs at those settings). `--min_len` / `--max_len` filter bursts after merging, with the padding included in their length.
 - Keep `runs/` tidy by leveraging `--project` and `--name` flags in YOLO commands.
 - `.env` variables configure Kafka brokers and WebSocket endpoints for the streaming stack.
 
