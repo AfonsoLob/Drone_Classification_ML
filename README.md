@@ -2,7 +2,8 @@
 
 RF drone detection & classification from radio signals (spectrograms + YOLO), NATO VIP Day Hackathon 2025, 3rd place.
 
-**Team:** [Afonso Baixo](https://github.com/AfonsoLob), [Gabriel Santos](https://github.com/GCapaross), [Henrique Freitas](https://github.com/HenriqueFreitas07) · **Original repo:** [HenriqueFreitas07/Drone_Classification_ML](https://github.com/HenriqueFreitas07/Drone_Classification_ML)
+**Team:** [Afonso Baixo](https://github.com/AfonsoLob), [Gabriel Santos](https://github.com/GCapaross), [Henrique Freitas](https://github.com/HenriqueFreitas07)
+**Original repo:** [HenriqueFreitas07/Drone_Classification_ML](https://github.com/HenriqueFreitas07/Drone_Classification_ML)
 
 ## My part
 
